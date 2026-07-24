@@ -71,7 +71,7 @@ class CapabilityPolicy:
         self._rust_impl = _rust.CapabilityPolicy(default_deny=default_deny)
 
         if policy_path:
-            self._load_file(Path(policy_path))
+            self._load_file(Path(policy_path).expanduser())
 
     def grant(self, agent_id: str, capability: str, pattern: str = "*") -> None:
         """Grant a capability to an agent."""

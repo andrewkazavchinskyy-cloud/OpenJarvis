@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 
+import openjarvis.engine.codex_app_server  # noqa: F401
+
 # Import engine modules to trigger @EngineRegistry.register() decorators
 import openjarvis.engine.ollama  # noqa: F401
 import openjarvis.engine.openai_compat_engines  # noqa: F401

@@ -69,6 +69,7 @@ class ShellExecTool(BaseTool):
             },
             category="system",
             requires_confirmation=True,
+            risk_level="high",
             timeout_seconds=60.0,
             required_capabilities=["code:execute"],
         )

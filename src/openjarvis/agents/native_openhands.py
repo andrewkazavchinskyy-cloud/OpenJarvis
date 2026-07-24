@@ -75,6 +75,9 @@ class NativeOpenHandsAgent(ToolUsingAgent):
         max_tokens: Optional[int] = None,
         interactive: bool = False,
         confirm_callback=None,
+        capability_policy=None,
+        boundary_guard=None,
+        prompt_builder=None,
     ) -> None:
         super().__init__(
             engine,
@@ -86,6 +89,9 @@ class NativeOpenHandsAgent(ToolUsingAgent):
             max_tokens=max_tokens,
             interactive=interactive,
             confirm_callback=confirm_callback,
+            capability_policy=capability_policy,
+            boundary_guard=boundary_guard,
+            prompt_builder=prompt_builder,
         )
 
     @staticmethod

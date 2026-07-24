@@ -162,6 +162,8 @@ class QueryOrchestrator:
             agent_kwargs["system_prompt"] = system_prompt
         if s.capability_policy is not None:
             agent_kwargs["capability_policy"] = s.capability_policy
+        if s.boundary_guard is not None:
+            agent_kwargs["boundary_guard"] = s.boundary_guard
         if operator_id is not None:
             agent_kwargs["operator_id"] = operator_id
             agent_kwargs["session_store"] = s.session_store

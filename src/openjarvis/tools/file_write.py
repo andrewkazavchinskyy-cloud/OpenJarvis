@@ -23,7 +23,9 @@ class FileWriteTool(BaseTool):
         self,
         allowed_dirs: Optional[List[str]] = None,
     ) -> None:
-        self._allowed_dirs = [Path(d).resolve() for d in (allowed_dirs or [])]
+        self._allowed_dirs = [
+            Path(d).expanduser().resolve() for d in (allowed_dirs or [])
+        ]
 
     @property
     def spec(self) -> ToolSpec:
@@ -60,6 +62,8 @@ class FileWriteTool(BaseTool):
                 "required": ["path", "content"],
             },
             category="filesystem",
+            requires_confirmation=True,
+            risk_level="medium",
             required_capabilities=["file:write"],
         )
 

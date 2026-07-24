@@ -140,6 +140,8 @@ class MonitorOperativeAgent(ToolUsingAgent):
             interactive=interactive,
             confirm_callback=confirm_callback,
             prompt_builder=kwargs.get("prompt_builder"),
+            capability_policy=kwargs.get("capability_policy"),
+            boundary_guard=kwargs.get("boundary_guard"),
         )
         # Validate strategies
         if memory_extraction not in VALID_MEMORY_EXTRACTION:

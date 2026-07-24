@@ -79,6 +79,11 @@ except ImportError:
     pass
 
 try:
+    import openjarvis.tools.workspace_exec  # noqa: F401
+except ImportError:
+    pass
+
+try:
     import openjarvis.tools.memory_manage  # noqa: F401
 except ImportError:
     pass

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
@@ -16,6 +17,27 @@ from openjarvis.security.types import (
     SecurityEventType,
     ThreatLevel,
 )
+
+_AUDIT_SECRET_PATTERNS = (
+    re.compile(r"(?i)(authorization\s*:\s*bearer\s+)\S+"),
+    re.compile(
+        r"(?i)(access_token|refresh_token|api[_-]?key|client_secret|cookie)"
+        r"([\"'\s:=]+)[^,\s\"'}]+"
+    ),
+    re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"),
+)
+
+
+def _redact_audit_text(value: str) -> str:
+    redacted = value or ""
+    for pattern in _AUDIT_SECRET_PATTERNS:
+        redacted = pattern.sub(
+            lambda match: (
+                f"{match.group(1)}[REDACTED]" if match.lastindex else "[REDACTED]"
+            ),
+            redacted,
+        )
+    return redacted
 
 
 class AuditLogger:
@@ -88,7 +110,7 @@ class AuditLogger:
             [
                 {
                     "pattern_name": f.pattern_name,
-                    "matched_text": f.matched_text,
+                    "matched_text": "[REDACTED]" if f.matched_text else "",
                     "threat_level": f.threat_level.value,
                     "start": f.start,
                     "end": f.end,
@@ -97,12 +119,13 @@ class AuditLogger:
                 for f in event.findings
             ]
         )
+        content_preview = _redact_audit_text(event.content_preview)
 
         # Compute hash chain
         prev_hash = self.tail_hash()
         hash_input = (
             f"{prev_hash}|{event.timestamp}|{event.event_type.value}"
-            f"|{findings_json}|{event.content_preview}|{event.action_taken}"
+            f"|{findings_json}|{content_preview}|{event.action_taken}"
         )
         row_hash = hashlib.sha256(hash_input.encode()).hexdigest()
 
@@ -117,7 +140,7 @@ class AuditLogger:
                 event.timestamp,
                 event.event_type.value,
                 findings_json,
-                event.content_preview,
+                content_preview,
                 event.action_taken,
                 row_hash,
                 prev_hash,

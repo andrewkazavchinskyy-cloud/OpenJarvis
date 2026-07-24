@@ -280,6 +280,7 @@ class TestAskAgentOption:
         result = runner.invoke(
             cli,
             ["ask", "--agent", "confirming_agent", "Hello"],
+            input="y\n",
         )
 
         assert result.exit_code == 0

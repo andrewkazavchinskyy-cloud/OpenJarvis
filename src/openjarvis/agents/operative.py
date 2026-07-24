@@ -71,6 +71,8 @@ class OperativeAgent(ToolUsingAgent):
             interactive=interactive,
             confirm_callback=confirm_callback,
             prompt_builder=kwargs.get("prompt_builder"),
+            capability_policy=kwargs.get("capability_policy"),
+            boundary_guard=kwargs.get("boundary_guard"),
         )
         self._system_prompt = system_prompt or ""
         self._operator_id = operator_id

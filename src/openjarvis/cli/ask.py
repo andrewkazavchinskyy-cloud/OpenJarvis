@@ -308,8 +308,25 @@ def _build_tools(
             tools.append(tool_cls(channel=channel))
         elif name == "llm":
             tools.append(tool_cls(engine=engine, model=model_name))
-        elif name == "file_read":
-            tools.append(tool_cls())
+        elif name in {"file_read", "file_write"}:
+            allowed_dirs = [
+                root.strip()
+                for root in config.tools.allowed_roots.split(",")
+                if root.strip()
+            ]
+            tools.append(tool_cls(allowed_dirs=allowed_dirs))
+        elif name == "workspace_exec":
+            roots = [
+                root.strip()
+                for root in config.tools.allowed_roots.split(",")
+                if root.strip()
+            ]
+            tools.append(
+                tool_cls(
+                    workspace=roots[0] if roots else "~/JarvisWorkspace",
+                    allowed_roots=roots[1:],
+                )
+            )
         else:
             tools.append(tool_cls())
     return tools
@@ -326,6 +343,7 @@ def _run_agent(
     temperature: float,
     max_tokens: int,
     capability_policy=None,
+    boundary_guard=None,
     memory_files_config=None,
 ):
     """Instantiate and run an agent, returning the AgentResult."""
@@ -381,9 +399,13 @@ def _run_agent(
         agent_kwargs["tools"] = tools
         agent_kwargs["max_turns"] = config.agent.max_turns
         agent_kwargs["interactive"] = True
-        agent_kwargs["confirm_callback"] = lambda prompt: True
-    if capability_policy is not None:
-        agent_kwargs["capability_policy"] = capability_policy
+        agent_kwargs["confirm_callback"] = lambda prompt: click.confirm(
+            prompt, default=False
+        )
+        if capability_policy is not None:
+            agent_kwargs["capability_policy"] = capability_policy
+        if boundary_guard is not None:
+            agent_kwargs["boundary_guard"] = boundary_guard
 
     # Wire the SystemPromptBuilder so SOUL.md / MEMORY.md / USER.md persona
     # files actually reach the model. Only passed to agents whose __init__
@@ -880,6 +902,7 @@ def ask(
                 temperature,
                 max_tokens,
                 capability_policy=sec.capability_policy,
+                boundary_guard=sec.boundary_guard,
                 memory_files_config=effective_mf,
             )
         except EngineContextLengthError as exc:

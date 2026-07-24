@@ -45,6 +45,8 @@ class WebSearchTool(BaseTool):
                 "required": ["query"],
             },
             category="search",
+            risk_level="low",
+            required_capabilities=["network:fetch"],
             metadata={"requires_api_key": "TAVILY_API_KEY", "fallback": "duckduckgo"},
         )
 

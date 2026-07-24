@@ -35,6 +35,18 @@ def _make_engine(key: str, config: JarvisConfig) -> InferenceEngine:
     """Instantiate a registered engine with the appropriate config host."""
     cls = EngineRegistry.get(key)
 
+    if key == "codex_app_server":
+        cfg = config.engine.codex_app_server
+        return cls(
+            binary=cfg.binary,
+            workspace=cfg.workspace,
+            idle_timeout_seconds=cfg.idle_timeout_seconds,
+            request_timeout_seconds=cfg.request_timeout_seconds,
+            turn_timeout_seconds=cfg.turn_timeout_seconds,
+            sandbox=cfg.sandbox,
+            approval_policy=cfg.approval_policy,
+        )
+
     # gemma_cpp: pass config fields instead of host
     if key == "gemma_cpp":
         cfg = config.engine.gemma_cpp

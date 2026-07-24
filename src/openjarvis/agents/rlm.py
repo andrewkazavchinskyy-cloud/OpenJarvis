@@ -124,6 +124,8 @@ class RLMAgent(ToolUsingAgent):
         system_prompt: Optional[str] = None,
         interactive: bool = False,
         confirm_callback=None,
+        capability_policy=None,
+        boundary_guard=None,
     ) -> None:
         super().__init__(
             engine,
@@ -135,6 +137,8 @@ class RLMAgent(ToolUsingAgent):
             max_tokens=max_tokens,
             interactive=interactive,
             confirm_callback=confirm_callback,
+            capability_policy=capability_policy,
+            boundary_guard=boundary_guard,
         )
         # Override executor: RLM only creates one if tools are provided
         if not self._tools:

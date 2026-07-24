@@ -167,3 +167,31 @@ class TestAuditLogger:
         logger2 = AuditLogger(db_path=db_path)
         assert logger2.count() == 1
         logger2.close()
+
+    def test_bearer_tokens_are_redacted_before_persistence(
+        self, tmp_path: Path
+    ) -> None:
+        token = "ya29.a-google-oauth-token-that-must-not-persist"
+        logger = AuditLogger(db_path=tmp_path / "audit.db")
+        logger.log(
+            SecurityEvent(
+                event_type=SecurityEventType.SECRET_DETECTED,
+                timestamp=time.time(),
+                findings=[
+                    ScanFinding(
+                        pattern_name="oauth_token",
+                        matched_text=token,
+                        threat_level=ThreatLevel.CRITICAL,
+                        start=0,
+                        end=len(token),
+                        description="OAuth token",
+                    )
+                ],
+                content_preview=f"Authorization: Bearer {token}",
+            )
+        )
+        result = logger.query()[0]
+        logger.close()
+
+        assert result.findings[0].matched_text == "[REDACTED]"
+        assert token not in result.content_preview

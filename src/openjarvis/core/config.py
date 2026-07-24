@@ -445,6 +445,19 @@ class LemonadeEngineConfig:
     host: str = "http://localhost:13305"
 
 
+@dataclass(slots=True)
+class CodexAppServerEngineConfig:
+    """Official Codex app-server subprocess settings."""
+
+    binary: str = "codex"
+    workspace: str = "~/JarvisWorkspace"
+    idle_timeout_seconds: float = 600.0
+    request_timeout_seconds: float = 30.0
+    turn_timeout_seconds: float = 600.0
+    sandbox: str = "read-only"
+    approval_policy: str = "on-request"
+
+
 @dataclass
 class EngineConfig:
     """Inference engine settings with nested per-engine configs."""
@@ -462,6 +475,9 @@ class EngineConfig:
     apple_fm: AppleFmEngineConfig = field(default_factory=AppleFmEngineConfig)
     gemma_cpp: GemmaCppEngineConfig = field(default_factory=GemmaCppEngineConfig)
     lemonade: LemonadeEngineConfig = field(default_factory=LemonadeEngineConfig)
+    codex_app_server: CodexAppServerEngineConfig = field(
+        default_factory=CodexAppServerEngineConfig
+    )
 
     # Backward-compat properties for old flat attribute names
     @property
@@ -975,6 +991,7 @@ class ToolsConfig:
     mcp: MCPConfig = field(default_factory=MCPConfig)
     browser: BrowserConfig = field(default_factory=BrowserConfig)
     enabled: str = ""  # comma-separated default tools
+    allowed_roots: str = "~/JarvisWorkspace"
 
 
 @dataclass
@@ -1265,6 +1282,7 @@ class CapabilitiesConfig:
     """RBAC capability system settings."""
 
     enabled: bool = False
+    default_deny: bool = False
     policy_path: str = ""
 
 

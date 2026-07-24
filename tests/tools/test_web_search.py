@@ -14,6 +14,7 @@ class TestWebSearchTool:
         tool = WebSearchTool(api_key="test-key")
         assert tool.spec.name == "web_search"
         assert tool.spec.category == "search"
+        assert "network:fetch" in tool.spec.required_capabilities
 
     def test_spec_requires_api_key_metadata(self):
         tool = WebSearchTool(api_key="test-key")

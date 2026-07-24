@@ -10,6 +10,7 @@ class TestFileReadTool:
         tool = FileReadTool()
         assert tool.spec.name == "file_read"
         assert tool.spec.category == "filesystem"
+        assert "file:read" in tool.spec.required_capabilities
 
     def test_no_path(self):
         tool = FileReadTool()

@@ -189,6 +189,9 @@ class DeepResearchAgent(ToolUsingAgent):
             max_tokens=max_tokens,
             interactive=interactive,
             confirm_callback=confirm_callback,
+            capability_policy=kwargs.get("capability_policy"),
+            boundary_guard=kwargs.get("boundary_guard"),
+            prompt_builder=kwargs.get("prompt_builder"),
         )
 
     @staticmethod

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, List, Optional
 
 from openjarvis.core.config import JarvisConfig, load_config
@@ -182,7 +183,16 @@ class SystemBuilder:
             memory_backend,
             channel_backend,
         )
-        tool_executor = ToolExecutor(tool_list, bus) if tool_list else None
+        tool_executor = (
+            ToolExecutor(
+                tool_list,
+                bus,
+                capability_policy=sec.capability_policy,
+                boundary_guard=sec.boundary_guard,
+            )
+            if tool_list
+            else None
+        )
 
         skill_manager = None
         skill_few_shot_examples: List[str] = []
@@ -207,7 +217,12 @@ class SystemBuilder:
                 )
                 tool_list.extend(skill_tools)
                 if tool_list:
-                    tool_executor = ToolExecutor(tool_list, bus)
+                    tool_executor = ToolExecutor(
+                        tool_list,
+                        bus,
+                        capability_policy=sec.capability_policy,
+                        boundary_guard=sec.boundary_guard,
+                    )
                 skill_few_shot_examples = skill_manager.get_few_shot_examples()
             except Exception as exc:
                 logger.warning("Failed to initialize skills: %s", exc)
@@ -304,6 +319,7 @@ class SystemBuilder:
             session_store=session_store,
             capability_policy=capability_policy,
             audit_logger=sec.audit_logger,
+            boundary_guard=sec.boundary_guard,
             agent_manager=agent_manager,
             agent_scheduler=agent_scheduler,
             agent_executor=agent_executor,
@@ -419,7 +435,9 @@ class SystemBuilder:
 
         internal_server = MCPServer()
         for tool in internal_server.get_tools():
-            self._inject_tool_deps(tool, engine, model, memory_backend, channel_backend)
+            self._inject_tool_deps(
+                tool, engine, model, memory_backend, channel_backend, config
+            )
 
         tool_names = self._tool_names
         if tool_names is None:
@@ -467,13 +485,23 @@ class SystemBuilder:
         return tools
 
     @staticmethod
-    def _inject_tool_deps(tool, engine, model, memory_backend, channel_backend):
+    def _inject_tool_deps(tool, engine, model, memory_backend, channel_backend, config):
         name = tool.spec.name
         if name == "llm":
             if hasattr(tool, "_engine"):
                 tool._engine = engine
             if hasattr(tool, "_model"):
                 tool._model = model
+        elif name in {"file_read", "file_write", "workspace_exec"}:
+            roots = [
+                Path(root.strip()).expanduser().resolve()
+                for root in config.tools.allowed_roots.split(",")
+                if root.strip()
+            ]
+            if name in {"file_read", "file_write"} and hasattr(tool, "_allowed_dirs"):
+                tool._allowed_dirs = roots
+            elif name == "workspace_exec" and hasattr(tool, "_roots"):
+                tool._roots = tuple(roots)
         elif name == "retrieval":
             if hasattr(tool, "_backend"):
                 tool._backend = memory_backend

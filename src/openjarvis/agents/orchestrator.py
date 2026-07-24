@@ -60,6 +60,8 @@ class OrchestratorAgent(ToolUsingAgent):
         parallel_tools: bool = True,
         interactive: bool = False,
         confirm_callback=None,
+        capability_policy=None,
+        boundary_guard=None,
     ) -> None:
         super().__init__(
             engine,
@@ -71,6 +73,8 @@ class OrchestratorAgent(ToolUsingAgent):
             max_tokens=max_tokens,
             interactive=interactive,
             confirm_callback=confirm_callback,
+            capability_policy=capability_policy,
+            boundary_guard=boundary_guard,
         )
         self._mode = mode
         self._system_prompt = system_prompt

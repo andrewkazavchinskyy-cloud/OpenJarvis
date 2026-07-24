@@ -9,6 +9,7 @@ from typing import Any, Optional
 from openjarvis.core.events import EventBus
 from openjarvis.security._stubs import BaseScanner
 from openjarvis.security.audit import AuditLogger
+from openjarvis.security.boundary import BoundaryGuard
 from openjarvis.security.file_policy import (
     DEFAULT_SENSITIVE_PATTERNS,
     filter_sensitive_paths,
@@ -36,6 +37,7 @@ class SecurityContext:
     engine: Any
     capability_policy: Any = None
     audit_logger: Any = None
+    boundary_guard: Any = None
 
 
 def setup_security(
@@ -50,9 +52,10 @@ def setup_security(
     if not config.security.enabled:
         return SecurityContext(engine=engine)
 
+    scanners: list[BaseScanner] = []
     # Scanners + engine wrapping
     try:
-        scanners: list[BaseScanner] = []
+        scanners = []
         if config.security.secret_scanner:
             scanners.append(SecretScanner())
         if config.security.pii_scanner:
@@ -71,6 +74,17 @@ def setup_security(
     except Exception as exc:
         logger.debug("Failed to set up security scanners: %s", exc)
 
+    boundary = None
+    try:
+        boundary = BoundaryGuard(
+            mode=config.security.mode,
+            enabled=True,
+            bus=bus,
+            scanners=scanners or None,
+        )
+    except Exception as exc:
+        logger.debug("Failed to set up boundary guard: %s", exc)
+
     # Capability policy
     cap_policy = None
     if config.security.capabilities.enabled:
@@ -79,6 +93,7 @@ def setup_security(
 
             cap_policy = CapabilityPolicy(
                 policy_path=config.security.capabilities.policy_path or None,
+                default_deny=config.security.capabilities.default_deny,
             )
         except Exception as exc:
             logger.debug("Failed to set up capability policy: %s", exc)
@@ -97,6 +112,7 @@ def setup_security(
         engine=engine,
         capability_policy=cap_policy,
         audit_logger=audit,
+        boundary_guard=boundary,
     )
 
 

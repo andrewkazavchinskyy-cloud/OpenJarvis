@@ -23,7 +23,9 @@ class FileReadTool(BaseTool):
         self,
         allowed_dirs: Optional[List[str]] = None,
     ) -> None:
-        self._allowed_dirs = [Path(d).resolve() for d in (allowed_dirs or [])]
+        self._allowed_dirs = [
+            Path(d).expanduser().resolve() for d in (allowed_dirs or [])
+        ]
 
     @property
     def spec(self) -> ToolSpec:
@@ -45,6 +47,8 @@ class FileReadTool(BaseTool):
                 "required": ["path"],
             },
             category="filesystem",
+            risk_level="low",
+            required_capabilities=["file:read"],
         )
 
     def _is_path_allowed(self, path: Path) -> bool:

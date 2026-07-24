@@ -90,6 +90,7 @@ class JarvisSystem:
     @property
     def security(self) -> SecurityContext:
         return SecurityContext(
+            engine=self.engine,
             capability_policy=self.capability_policy,
             audit_logger=self.audit_logger,
             boundary_guard=self.boundary_guard,

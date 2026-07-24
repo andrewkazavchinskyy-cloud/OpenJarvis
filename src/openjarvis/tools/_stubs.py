@@ -33,6 +33,7 @@ class ToolSpec:
     cost_estimate: float = 0.0
     latency_estimate: float = 0.0
     requires_confirmation: bool = False
+    risk_level: str = "trivial"
     timeout_seconds: float = 30.0
     required_capabilities: List[str] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -116,6 +117,7 @@ class ToolExecutor:
         self._capability_policy = capability_policy
         self._agent_id = agent_id
         self._boundary_guard = boundary_guard
+        self._permission_grants: Dict[str, float] = {}
 
     def execute(self, tool_call: ToolCall) -> ToolResult:
         """Parse arguments, dispatch to tool, measure latency, emit events."""
@@ -205,25 +207,49 @@ class ToolExecutor:
             if isinstance(params, dict):
                 params.pop("_taint", None)
 
-        # Confirmation check for sensitive tools
-        if tool.spec.requires_confirmation:
+        # Four-tier permission model. Existing tools that only set the legacy
+        # confirmation flag are treated as medium-risk.
+        risk_level = (tool.spec.risk_level or "trivial").lower()
+        if tool.spec.requires_confirmation and risk_level == "trivial":
+            risk_level = "medium"
+        if risk_level not in {"trivial", "low", "medium", "high", "deny"}:
+            return ToolResult(
+                tool_name=tool_call.name,
+                content=f"Invalid permission level '{risk_level}'.",
+                success=False,
+            )
+        if risk_level == "deny":
+            return ToolResult(
+                tool_name=tool_call.name,
+                content=f"Tool '{tool_call.name}' is denied by policy.",
+                success=False,
+            )
+
+        grant_expires = self._permission_grants.get(tool_call.name, 0.0)
+        has_grant = risk_level != "high" and grant_expires > time.monotonic()
+        needs_confirmation = risk_level in {"low", "medium", "high"} and not has_grant
+        if needs_confirmation:
             if not self._interactive or self._confirm_callback is None:
                 return ToolResult(
                     tool_name=tool_call.name,
                     content=(
-                        f"Tool '{tool_call.name}' requires"
-                        " confirmation but no confirmation"
-                        " callback is available."
+                        f"Tool '{tool_call.name}' requires confirmation "
+                        f"({risk_level}-risk), but no confirmation callback "
+                        "is available."
                     ),
                     success=False,
                 )
-            prompt = f"Allow execution of tool '{tool_call.name}' with args {params}?"
+            prompt = (
+                f"Allow {risk_level}-risk tool '{tool_call.name}' with args {params}?"
+            )
             if not self._confirm_callback(prompt):
                 return ToolResult(
                     tool_name=tool_call.name,
                     content=f"Tool '{tool_call.name}' execution denied by user.",
                     success=False,
                 )
+            if risk_level == "low":
+                self._permission_grants[tool_call.name] = float("inf")
 
         # Emit start event. ``agent`` carries the managed-agent UUID so the
         # AgentExecutor's trace subscriber (which filters by agent_id) can
@@ -301,6 +327,19 @@ class ToolExecutor:
             )
 
         return result
+
+    def grant_for(self, tool_name: str, ttl_seconds: float) -> bool:
+        """Grant a non-high-risk tool for a bounded session TTL."""
+        tool = self._tools.get(tool_name)
+        if tool is None:
+            return False
+        risk_level = (tool.spec.risk_level or "trivial").lower()
+        if tool.spec.requires_confirmation and risk_level == "trivial":
+            risk_level = "medium"
+        if risk_level in {"high", "deny"} or ttl_seconds <= 0:
+            return False
+        self._permission_grants[tool_name] = time.monotonic() + ttl_seconds
+        return True
 
     @staticmethod
     def _json_safe_metadata(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:

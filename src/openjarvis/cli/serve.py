@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from typing import Any
 
 import click
 from rich.console import Console
@@ -283,6 +284,8 @@ def serve(
                 agent_kwargs = {"bus": bus}
                 if sec.capability_policy is not None:
                     agent_kwargs["capability_policy"] = sec.capability_policy
+                if sec.boundary_guard is not None:
+                    agent_kwargs["boundary_guard"] = sec.boundary_guard
 
                 # MCP transports persisted on the agent at the bottom of
                 # this block — initialise here so the reference is valid
@@ -311,6 +314,11 @@ def serve(
                     else:
                         allowed = _DEFAULT_TOOLS
 
+                    roots = [
+                        root.strip()
+                        for root in config.tools.allowed_roots.split(",")
+                        if root.strip()
+                    ]
                     tools = []
                     for name in ToolRegistry.keys():
                         if name not in allowed:
@@ -319,7 +327,22 @@ def serve(
                         if isinstance(tool_cls, type) and issubclass(
                             tool_cls, BaseTool
                         ):
-                            tools.append(tool_cls())
+                            tool_factory: Any = tool_cls
+                            if name in {"file_read", "file_write"}:
+                                tools.append(tool_factory(allowed_dirs=roots))
+                            elif name == "workspace_exec":
+                                tools.append(
+                                    tool_factory(
+                                        workspace=(
+                                            roots[0]
+                                            if roots
+                                            else "~/JarvisWorkspace"
+                                        ),
+                                        allowed_roots=roots[1:],
+                                    )
+                                )
+                            else:
+                                tools.append(tool_factory())
                         elif isinstance(tool_cls, BaseTool):
                             tools.append(tool_cls)
 
@@ -574,7 +597,15 @@ def serve(
                     logger.debug("Scheduler session store init failed: %s", exc)
 
             _sched_tool_executor = (
-                ToolExecutor(resolved_tools, bus) if resolved_tools else None
+                ToolExecutor(
+                    resolved_tools,
+                    bus,
+                    capability_policy=sec.capability_policy,
+                    agent_id=agent_key or "",
+                    boundary_guard=sec.boundary_guard,
+                )
+                if resolved_tools
+                else None
             )
 
             system = JarvisSystem(
@@ -592,6 +623,8 @@ def serve(
                 trace_store=_trace_store,
                 session_store=_sched_session_store,
                 capability_policy=sec.capability_policy,
+                audit_logger=sec.audit_logger,
+                boundary_guard=sec.boundary_guard,
                 agent_manager=agent_manager,
                 agent_executor=executor,
             )

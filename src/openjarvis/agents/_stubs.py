@@ -192,6 +192,9 @@ class BaseAgent(ABC):
                 {"model": self._model, "engine": engine_id},
             )
 
+        if hasattr(self, "_executor"):
+            extra_kwargs.setdefault("tool_executor", self._executor)
+
         result = self._engine.generate(
             messages,
             model=self._model,
@@ -320,6 +323,7 @@ class ToolUsingAgent(BaseAgent):
         max_tokens: Optional[int] = None,
         loop_guard_config: Optional[Any] = None,
         capability_policy: Optional[Any] = None,
+        boundary_guard: Optional[Any] = None,
         agent_id: Optional[str] = None,
         interactive: bool = False,
         confirm_callback: Optional[Any] = None,
@@ -348,6 +352,7 @@ class ToolUsingAgent(BaseAgent):
             agent_id=_aid,
             interactive=interactive,
             confirm_callback=confirm_callback,
+            boundary_guard=boundary_guard,
         )
         # Resolve max_turns: explicit arg > config > class default > 10
         if max_turns is not None:

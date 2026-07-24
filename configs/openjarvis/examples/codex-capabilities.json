@@ -1,0 +1,47 @@
+{
+  "agents": [
+    {
+      "agent_id": "researcher",
+      "grants": [
+        {"capability": "network:fetch", "pattern": "web_search"},
+        {"capability": "file:read", "pattern": "file_read"},
+        {"capability": "memory:read", "pattern": "memory_*"}
+      ],
+      "deny": ["system:admin", "channel:send", "code:execute", "file:write"]
+    },
+    {
+      "agent_id": "secretary",
+      "grants": [
+        {"capability": "network:fetch", "pattern": "gmail_*"},
+        {"capability": "network:fetch", "pattern": "calendar_*"},
+        {"capability": "network:fetch", "pattern": "gdrive_*"},
+        {"capability": "network:fetch", "pattern": "contacts_*"},
+        {"capability": "memory:read", "pattern": "memory_*"}
+      ],
+      "deny": ["system:admin", "channel:send", "code:execute", "file:write"]
+    },
+    {
+      "agent_id": "operator",
+      "grants": [
+        {"capability": "file:read", "pattern": "file_read"},
+        {"capability": "file:write", "pattern": "file_write"},
+        {"capability": "file:write", "pattern": "git_commit"},
+        {"capability": "code:execute", "pattern": "workspace_exec"}
+      ],
+      "deny": ["system:admin", "channel:send"]
+    },
+    {
+      "agent_id": "orchestrator",
+      "grants": [
+        {"capability": "network:fetch", "pattern": "web_search"},
+        {"capability": "file:read", "pattern": "file_read"},
+        {"capability": "file:write", "pattern": "file_write"},
+        {"capability": "file:write", "pattern": "git_commit"},
+        {"capability": "code:execute", "pattern": "workspace_exec"},
+        {"capability": "memory:read", "pattern": "memory_*"},
+        {"capability": "memory:write", "pattern": "memory_*"}
+      ],
+      "deny": ["system:admin", "channel:send"]
+    }
+  ]
+}
