@@ -22,6 +22,8 @@ static const NSTimeInterval JVOSpeechRetryInterval = 5.0;
 @property(nonatomic, copy) JVOWakeDetectorFactory wakeDetectorFactory;
 @property(nonatomic, copy) JVOSpeechEngineFactory speechEngineFactory;
 @property(nonatomic, strong, nullable) id<JVOAudioCapturing> audioCapture;
+@property(nonatomic, strong) NSMutableArray<id<JVOAudioCapturing>> *retiredAudioCaptures;
+@property(nonatomic) BOOL audioCaptureRunning;
 @property(nonatomic, strong, nullable) id<JVOWakeWordDetecting> wakeDetector;
 @property(nonatomic, strong, nullable) id<JVOSpeechTranscribing> commandSpeechEngine;
 @property(nonatomic, strong) JVOCommandFinalizer *commandFinalizer;
@@ -85,6 +87,7 @@ static const NSTimeInterval JVOSpeechRetryInterval = 5.0;
             initWithSilenceInterval:JVOCommandSilenceInterval];
         _activeJobs = [NSMutableDictionary dictionary];
         _jobOrder = [NSMutableArray array];
+        _retiredAudioCaptures = [NSMutableArray array];
         _latestTranscript = @"";
         _previousTranscript = @"";
     }
@@ -123,7 +126,7 @@ static const NSTimeInterval JVOSpeechRetryInterval = 5.0;
             ? snapshot.reason : @"Waiting for Local Presence";
         return;
     }
-    if (self.audioCapture == nil && ![self startAudioCapture]) {
+    if (!self.audioCaptureRunning && ![self startAudioCapture]) {
         return;
     }
     if (!self.capturingCommand && self.wakeDetector == nil) {
@@ -137,14 +140,40 @@ static const NSTimeInterval JVOSpeechRetryInterval = 5.0;
         self.appDelegate.statusTitle = @"G435 USB Microphone Missing";
         return NO;
     }
-    id<JVOAudioCapturing> capture = self.audioCaptureFactory(deviceUID);
+    id<JVOAudioCapturing> capture = self.audioCapture;
+    if (capture != nil && ![capture.selectedDeviceUID isEqualToString:deviceUID]) {
+        if (self.audioCaptureRunning) {
+            [capture stop];
+            self.audioCaptureRunning = NO;
+        }
+        [self.retiredAudioCaptures addObject:capture];
+        self.audioCapture = nil;
+        capture = nil;
+    }
     __weak typeof(self) weakSelf = self;
-    if ([capture respondsToSelector:@selector(setErrorHandler:)]) {
-        [(id)capture setErrorHandler:^(NSError *error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf handleVoiceError:error];
-            });
-        }];
+    if (capture == nil) {
+        NSUInteger reusableIndex = [self.retiredAudioCaptures
+            indexOfObjectPassingTest:^BOOL(id<JVOAudioCapturing> candidate, NSUInteger index, BOOL *stop) {
+                (void)index;
+                (void)stop;
+                return [candidate.selectedDeviceUID isEqualToString:deviceUID];
+            }];
+        if (reusableIndex != NSNotFound) {
+            capture = self.retiredAudioCaptures[reusableIndex];
+            [self.retiredAudioCaptures removeObjectAtIndex:reusableIndex];
+            self.audioCapture = capture;
+        }
+    }
+    if (capture == nil) {
+        capture = self.audioCaptureFactory(deviceUID);
+        self.audioCapture = capture;
+        if ([capture respondsToSelector:@selector(setErrorHandler:)]) {
+            [(id)capture setErrorHandler:^(NSError *error) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [weakSelf handleVoiceError:error];
+                });
+            }];
+        }
     }
     NSError *error = nil;
     BOOL started = [capture startWithBufferHandler:^(AVAudioPCMBuffer *buffer, AVAudioTime *time) {
@@ -157,7 +186,7 @@ static const NSTimeInterval JVOSpeechRetryInterval = 5.0;
                                                          userInfo:@{NSLocalizedDescriptionKey: @"Microphone could not start."}]];
         return NO;
     }
-    self.audioCapture = capture;
+    self.audioCaptureRunning = YES;
     return YES;
 }
 
@@ -399,13 +428,16 @@ static const NSTimeInterval JVOSpeechRetryInterval = 5.0;
 
 - (void)handleVoiceError:(NSError *)error {
     [self stopVoicePath];
-    self.appDelegate.statusTitle = @"Voice Error";
+    BOOL defaultInputRequired = [error.domain isEqualToString:JVOAudioCaptureErrorDomain] &&
+        error.code == JVOAudioCaptureErrorDefaultDeviceRequired;
+    self.appDelegate.statusTitle = defaultInputRequired ? @"Set G435 as Default Input" : @"Voice Error";
     [self.appDelegate showNotificationWithTitle:@"Jarvis Voice Error"
                                            body:error.localizedDescription ?: @"Voice input failed."];
-    BOOL permanentSpeechFailure = [error.domain isEqualToString:JVOAppleSpeechEngineErrorDomain] &&
-        (error.code == JVOAppleSpeechEngineErrorAuthorizationDenied ||
-         error.code == JVOAppleSpeechEngineErrorOnDeviceRecognitionUnavailable);
-    if (!permanentSpeechFailure && self.listenerEnabled && !self.stopped) {
+    BOOL permanentFailure = defaultInputRequired ||
+        ([error.domain isEqualToString:JVOAppleSpeechEngineErrorDomain] &&
+         (error.code == JVOAppleSpeechEngineErrorAuthorizationDenied ||
+          error.code == JVOAppleSpeechEngineErrorOnDeviceRecognitionUnavailable));
+    if (!permanentFailure && self.listenerEnabled && !self.stopped) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(JVOSpeechRetryInterval * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             if (self.listenerEnabled && self.presenceMonitor.currentSnapshot.isArmed) {
@@ -422,8 +454,10 @@ static const NSTimeInterval JVOSpeechRetryInterval = 5.0;
     [self stopSilenceTimer];
     [wakeDetector stop];
     [speechEngine cancel];
-    [self.audioCapture stop];
-    self.audioCapture = nil;
+    if (self.audioCaptureRunning) {
+        [self.audioCapture stop];
+        self.audioCaptureRunning = NO;
+    }
     [self.commandFinalizer reset];
 }
 

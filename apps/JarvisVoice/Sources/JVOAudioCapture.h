@@ -12,6 +12,7 @@ typedef NS_ERROR_ENUM(JVOAudioCaptureErrorDomain, JVOAudioCaptureErrorCode) {
     JVOAudioCaptureErrorDeviceUnavailable,
     JVOAudioCaptureErrorInvalidFormat,
     JVOAudioCaptureErrorEngineStartFailed,
+    JVOAudioCaptureErrorDefaultDeviceRequired,
 };
 
 @interface JVOAudioCapture : NSObject <JVOAudioCapturing>

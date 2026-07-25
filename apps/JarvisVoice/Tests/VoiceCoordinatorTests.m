@@ -44,6 +44,7 @@ static void JVODrainMainQueue(void) {
 @property(nonatomic, copy, readonly) NSString *selectedDeviceUID;
 @property(nonatomic, copy, nullable) JVOAudioBufferHandler bufferHandler;
 @property(nonatomic) NSUInteger stopCount;
+@property(nonatomic) NSUInteger startCount;
 @end
 @implementation JVOFakeAudioCapture
 - (instancetype)init {
@@ -53,6 +54,7 @@ static void JVODrainMainQueue(void) {
 }
 - (BOOL)startWithBufferHandler:(JVOAudioBufferHandler)handler error:(NSError **)error {
     (void)error;
+    self.startCount += 1;
     self.bufferHandler = handler;
     return YES;
 }
@@ -128,6 +130,7 @@ static void JVODrainMainQueue(void) {
 @property(nonatomic, strong) JVOFakeCodexRunner *codexRunner;
 @property(nonatomic, strong) NSMutableArray<JVOFakeWakeDetector *> *wakeDetectors;
 @property(nonatomic, strong) NSMutableArray<JVOFakeSpeechEngine *> *speechEngines;
+@property(nonatomic) NSUInteger audioFactoryCount;
 @property(nonatomic, strong) JVOVoiceCoordinator *coordinator;
 @end
 
@@ -155,6 +158,7 @@ static void JVODrainMainQueue(void) {
             presenceMonitor:_presenceMonitor
             codexRunner:_codexRunner
             audioCaptureFactory:^id<JVOAudioCapturing>(NSString *deviceUID) {
+                weakSelf.audioFactoryCount += 1;
                 JVOAssert([deviceUID isEqualToString:@"test-g435"], @"Coordinator must pin selected microphone UID.");
                 return weakSelf.audioCapture;
             }
@@ -227,6 +231,32 @@ static void TestSilenceFinalization(void) {
     [rig.coordinator stop];
 }
 
+static void TestPresencePauseReusesCapture(void) {
+    JVOTestRig *rig = [[JVOTestRig alloc] init];
+    [rig arm];
+    rig.presenceMonitor.testSnapshot = [[JVOPresenceSnapshot alloc]
+        initWithDisplayAwake:NO
+        sessionActive:YES
+        physicalInputObserved:NO
+        selectedMicrophoneConnected:YES
+        reason:@"Display Sleeping"];
+    rig.presenceMonitor.testHandler(rig.presenceMonitor.testSnapshot);
+    JVODrainMainQueue();
+    rig.presenceMonitor.testSnapshot = [[JVOPresenceSnapshot alloc]
+        initWithDisplayAwake:YES
+        sessionActive:YES
+        physicalInputObserved:YES
+        selectedMicrophoneConnected:YES
+        reason:@"Ready"];
+    rig.presenceMonitor.testHandler(rig.presenceMonitor.testSnapshot);
+    JVODrainMainQueue();
+    JVOAssert(rig.audioFactoryCount == 1,
+              @"Presence pause must reuse the pinned capture instead of deallocating its engine.");
+    JVOAssert(rig.audioCapture.stopCount == 1 && rig.audioCapture.startCount == 2,
+              @"Presence pause must stop and restart the same capture exactly once.");
+    [rig.coordinator stop];
+}
+
 static void TestStopCancelsActiveJob(void) {
     JVOTestRig *rig = [[JVOTestRig alloc] init];
     [rig arm];
@@ -245,6 +275,7 @@ int main(void) {
         TestWakeCommandDispatch();
         TestCancelUtterance();
         TestSilenceFinalization();
+        TestPresencePauseReusesCapture();
         TestStopCancelsActiveJob();
         puts("VoiceCoordinatorTests: PASS");
     }
