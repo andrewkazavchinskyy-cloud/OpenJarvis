@@ -1,0 +1,101 @@
+#import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, JVOVoiceState) {
+    JVOVoiceStateDisabled,
+    JVOVoiceStateArmed,
+    JVOVoiceStateListening,
+    JVOVoiceStateFinalizing,
+    JVOVoiceStateRunning,
+    JVOVoiceStateFailed,
+};
+
+typedef NS_ENUM(NSInteger, JVOJobState) {
+    JVOJobStateStarting,
+    JVOJobStateRunning,
+    JVOJobStateCompleted,
+    JVOJobStateFailed,
+    JVOJobStateCancelled,
+};
+
+@interface JVOPresenceSnapshot : NSObject
+@property(nonatomic, readonly) BOOL displayAwake;
+@property(nonatomic, readonly) BOOL sessionActive;
+@property(nonatomic, readonly) BOOL physicalInputObserved;
+@property(nonatomic, readonly) BOOL selectedMicrophoneConnected;
+@property(nonatomic, readonly, getter=isArmed) BOOL armed;
+@property(nonatomic, copy, readonly) NSString *reason;
+- (instancetype)initWithDisplayAwake:(BOOL)displayAwake
+                       sessionActive:(BOOL)sessionActive
+               physicalInputObserved:(BOOL)physicalInputObserved
+         selectedMicrophoneConnected:(BOOL)selectedMicrophoneConnected
+                              reason:(NSString *)reason NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
+@interface JVOCommandRequest : NSObject
+@property(nonatomic, copy, readonly) NSString *command;
+@property(nonatomic, copy, readonly) NSString *workingDirectory;
+@property(nonatomic, copy, readonly) NSString *model;
+@property(nonatomic, copy, readonly) NSString *reasoningEffort;
+- (instancetype)initWithCommand:(NSString *)command
+               workingDirectory:(NSString *)workingDirectory
+                          model:(NSString *)model
+                reasoningEffort:(NSString *)reasoningEffort NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
+@interface JVOJobEvent : NSObject
+@property(nonatomic, readonly) JVOJobState state;
+@property(nonatomic, copy, readonly, nullable) NSString *threadID;
+@property(nonatomic, copy, readonly, nullable) NSString *message;
+@property(nonatomic, strong, readonly) NSDate *timestamp;
+- (instancetype)initWithState:(JVOJobState)state
+                     threadID:(nullable NSString *)threadID
+                      message:(nullable NSString *)message
+                    timestamp:(NSDate *)timestamp NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
+typedef void (^JVOPresenceHandler)(JVOPresenceSnapshot *snapshot);
+typedef void (^JVOAudioBufferHandler)(AVAudioPCMBuffer *buffer, AVAudioTime * _Nullable time);
+typedef void (^JVOWakeHandler)(void);
+typedef void (^JVOTranscriptHandler)(NSString *text, BOOL isFinal);
+typedef void (^JVOErrorHandler)(NSError *error);
+typedef void (^JVOJobEventHandler)(NSUUID *jobID, JVOJobEvent *event);
+
+@protocol JVOPresenceMonitoring <NSObject>
+- (void)startWithHandler:(JVOPresenceHandler)handler;
+- (void)stop;
+@end
+
+@protocol JVOAudioCapturing <NSObject>
+@property(nonatomic, copy, readonly, nullable) NSString *selectedDeviceUID;
+- (BOOL)startWithBufferHandler:(JVOAudioBufferHandler)handler error:(NSError **)error;
+- (void)stop;
+@end
+
+@protocol JVOWakeWordDetecting <NSObject>
+- (void)startWithWakeHandler:(JVOWakeHandler)wakeHandler errorHandler:(JVOErrorHandler)errorHandler;
+- (void)appendAudioBuffer:(AVAudioPCMBuffer *)buffer;
+- (void)stop;
+@end
+
+@protocol JVOSpeechTranscribing <NSObject>
+- (void)startWithTranscriptHandler:(JVOTranscriptHandler)transcriptHandler errorHandler:(JVOErrorHandler)errorHandler;
+- (void)appendAudioBuffer:(AVAudioPCMBuffer *)buffer;
+- (void)finish;
+- (void)cancel;
+@end
+
+@protocol JVOCodexRunning <NSObject>
+- (NSUUID *)startRequest:(JVOCommandRequest *)request
+            eventHandler:(JVOJobEventHandler)eventHandler
+                   error:(NSError **)error;
+- (void)cancelJob:(NSUUID *)jobID;
+@end
+
+NS_ASSUME_NONNULL_END
