@@ -177,7 +177,8 @@ static void JVOTestInvocationAndPromptEnvelope(void) {
     NSArray<NSString *> *expectedArguments = @[
         @"codex", @"-a", @"never", @"-s", @"danger-full-access",
         @"-m", @"gpt-test", @"-c", @"model_reasoning_effort=\"high\"",
-        @"exec", @"--json", @"-C", NSTemporaryDirectory().stringByStandardizingPath, @"-",
+        @"exec", @"--json", @"--skip-git-repo-check", @"-C",
+        NSTemporaryDirectory().stringByStandardizingPath, @"-",
     ];
     JVOAssert(factoryCount == 1, @"The process factory must be called exactly once.");
     JVOAssert([process.executableURL.path isEqualToString:@"/usr/bin/env"], @"Broker must execute /usr/bin/env.");

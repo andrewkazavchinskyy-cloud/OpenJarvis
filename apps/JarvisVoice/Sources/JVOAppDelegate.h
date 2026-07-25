@@ -6,6 +6,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^JVOStopCurrentTaskHandler)(void);
+typedef void (^JVOListeningChangedHandler)(BOOL enabled);
 
 @interface JVOAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property(nonatomic, copy) NSString *statusTitle;
@@ -13,10 +14,12 @@ typedef void (^JVOStopCurrentTaskHandler)(void);
 @property(nonatomic, readonly, getter=isListeningEnabled) BOOL listeningEnabled;
 @property(nonatomic) BOOL stopCurrentTaskEnabled;
 @property(nonatomic, copy, nullable) JVOStopCurrentTaskHandler stopCurrentTaskHandler;
+@property(nonatomic, copy, nullable) JVOListeningChangedHandler listeningChangedHandler;
 - (instancetype)init;
 - (instancetype)initWithPermissions:(JVOPermissions *)permissions
                           loginItem:(JVOLoginItem *)loginItem NS_DESIGNATED_INITIALIZER;
 - (void)requestStopCurrentTask;
+- (void)showNotificationWithTitle:(NSString *)title body:(NSString *)body;
 @end
 
 NS_ASSUME_NONNULL_END

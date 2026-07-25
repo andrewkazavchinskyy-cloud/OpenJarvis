@@ -34,6 +34,33 @@ static NSString *JVOBoundedString(NSString *value, NSUInteger maximumLength) {
     return [value substringToIndex:maximumLength];
 }
 
+static NSURL *JVOResolveCodexExecutableURL(void) {
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    NSString *configuredPath = [NSUserDefaults.standardUserDefaults stringForKey:@"JVOCodexExecutablePath"];
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    if (configuredPath.length > 0) {
+        [candidates addObject:configuredPath.stringByExpandingTildeInPath];
+    }
+    NSString *environmentPath = NSProcessInfo.processInfo.environment[@"CODEX_EXECUTABLE"];
+    if (environmentPath.length > 0) {
+        [candidates addObject:environmentPath.stringByExpandingTildeInPath];
+    }
+    NSString *homeDirectory = NSHomeDirectory();
+    [candidates addObjectsFromArray:@[
+        [homeDirectory stringByAppendingPathComponent:@".local/bin/codex"],
+        [homeDirectory stringByAppendingPathComponent:@".codex/bin/codex"],
+        @"/opt/homebrew/bin/codex",
+        @"/usr/local/bin/codex",
+    ]];
+    for (NSString *candidate in candidates) {
+        NSString *path = candidate.stringByStandardizingPath;
+        if ([fileManager isExecutableFileAtPath:path]) {
+            return [NSURL fileURLWithPath:path isDirectory:NO];
+        }
+    }
+    return nil;
+}
+
 @interface JVOSpawnedCodexProcess : NSObject <JVOCodexProcess>
 @property(nonatomic, copy, nullable) JVOCodexProcessDataHandler standardOutputHandler;
 @property(nonatomic, copy, nullable) JVOCodexProcessDataHandler standardErrorHandler;
@@ -354,14 +381,21 @@ static NSString *JVOBoundedString(NSString *value, NSUInteger maximumLength) {
 @property(nonatomic, strong) dispatch_queue_t queue;
 @property(nonatomic, strong) dispatch_queue_t eventQueue;
 @property(nonatomic, strong) NSMutableDictionary<NSUUID *, JVOCodexJobContext *> *jobs;
+@property(nonatomic, strong, nullable) NSURL *codexExecutableURL;
+@property(nonatomic, copy) NSArray<NSString *> *codexArgumentPrefix;
 @end
 
 @implementation JVOCodexBroker
 
 - (instancetype)init {
-    return [self initWithJobStore:JVOJobStore.defaultStore processFactory:^id<JVOCodexProcess>{
+    self = [self initWithJobStore:JVOJobStore.defaultStore processFactory:^id<JVOCodexProcess>{
         return [[JVOSpawnedCodexProcess alloc] init];
     }];
+    if (self) {
+        _codexExecutableURL = JVOResolveCodexExecutableURL();
+        _codexArgumentPrefix = @[];
+    }
+    return self;
 }
 
 - (instancetype)initWithJobStore:(JVOJobStore *)jobStore
@@ -373,6 +407,8 @@ static NSString *JVOBoundedString(NSString *value, NSUInteger maximumLength) {
         _queue = dispatch_queue_create("org.openjarvis.JarvisVoice.codex-broker", DISPATCH_QUEUE_SERIAL);
         _eventQueue = dispatch_queue_create("org.openjarvis.JarvisVoice.codex-events", DISPATCH_QUEUE_SERIAL);
         _jobs = [NSMutableDictionary dictionary];
+        _codexExecutableURL = [NSURL fileURLWithPath:@"/usr/bin/env" isDirectory:NO];
+        _codexArgumentPrefix = @[@"codex"];
     }
     return self;
 }
@@ -394,6 +430,13 @@ static NSString *JVOBoundedString(NSString *value, NSUInteger maximumLength) {
         }
         return nil;
     }
+    if (self.codexExecutableURL == nil) {
+        if (error != NULL) {
+            *error = JVOMakeError(ENOENT,
+                                  @"Codex executable not found. Set JVOCodexExecutablePath in user defaults.");
+        }
+        return nil;
+    }
 
     NSUUID *jobID = [NSUUID UUID];
     id<JVOCodexProcess> process = self.processFactory();
@@ -411,17 +454,17 @@ static NSString *JVOBoundedString(NSString *value, NSUInteger maximumLength) {
     context.standardOutputBuffer = [NSMutableData data];
     context.standardErrorBuffer = [NSMutableData data];
 
-    NSArray<NSString *> *arguments = @[
-        @"codex",
+    NSMutableArray<NSString *> *arguments = [self.codexArgumentPrefix mutableCopy];
+    [arguments addObjectsFromArray:@[
         @"-a", @"never",
         @"-s", @"danger-full-access",
         @"-m", request.model,
         @"-c", [NSString stringWithFormat:@"model_reasoning_effort=%@",
                   [self TOMLQuotedString:request.reasoningEffort]],
-        @"exec", @"--json",
+        @"exec", @"--json", @"--skip-git-repo-check",
         @"-C", workingDirectoryURL.path,
         @"-",
-    ];
+    ]];
     NSData *promptData = [[self promptEnvelopeForCommand:request.command] dataUsingEncoding:NSUTF8StringEncoding];
 
     dispatch_queue_t brokerQueue = self.queue;
@@ -445,7 +488,7 @@ static NSString *JVOBoundedString(NSString *value, NSUInteger maximumLength) {
     __block NSError *launchError;
     dispatch_sync(self.queue, ^{
         self.jobs[jobID] = context;
-        BOOL launched = [process launchExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/env" isDirectory:NO]
+        BOOL launched = [process launchExecutableURL:self.codexExecutableURL
                                           arguments:arguments
                                 workingDirectoryURL:workingDirectoryURL
                                   standardInputData:promptData

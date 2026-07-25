@@ -68,6 +68,7 @@ typedef void (^JVOErrorHandler)(NSError *error);
 typedef void (^JVOJobEventHandler)(NSUUID *jobID, JVOJobEvent *event);
 
 @protocol JVOPresenceMonitoring <NSObject>
+@property(nonatomic, strong, readonly, nullable) JVOPresenceSnapshot *currentSnapshot;
 - (void)startWithHandler:(JVOPresenceHandler)handler;
 - (void)stop;
 @end

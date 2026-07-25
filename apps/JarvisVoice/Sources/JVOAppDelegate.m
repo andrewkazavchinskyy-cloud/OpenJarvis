@@ -8,6 +8,8 @@
 #import <UserNotifications/UserNotifications.h>
 
 static NSString *const JVOProductName = @"Jarvis Voice";
+static NSString *const JVOListeningEnabledDefaultsKey = @"JVOListeningEnabled";
+static NSString *const JVOOnboardingCompletedDefaultsKey = @"JVOOnboardingCompleted";
 
 @interface JVOAppDelegate () <UNUserNotificationCenterDelegate>
 @property(nonatomic, strong) JVOPermissions *permissions;
@@ -46,6 +48,25 @@ static NSString *const JVOProductName = @"Jarvis Voice";
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     [UNUserNotificationCenter currentNotificationCenter].delegate = self;
     [self configureStatusItem];
+    [self enableLoginItemIfNeeded];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![defaults boolForKey:JVOOnboardingCompletedDefaultsKey]) {
+        self.statusTitle = @"Requesting Access";
+        [self updateMenu];
+        [self.permissions requestAuthorizationWithCompletion:^(BOOL granted) {
+            [defaults setBool:YES forKey:JVOOnboardingCompletedDefaultsKey];
+            self.listeningEnabled = granted;
+            self.statusTitle = granted ? @"Starting" : @"Permissions Required";
+            if (granted) {
+                [self requestNotificationAuthorizationIfNeeded];
+            }
+        }];
+        return;
+    }
+    BOOL shouldResumeListening =
+        [defaults boolForKey:JVOListeningEnabledDefaultsKey] && self.permissions.isFullyAuthorized;
+    self.listeningEnabled = shouldResumeListening;
+    self.statusTitle = shouldResumeListening ? @"Starting" : @"Paused";
     [self updateMenu];
 }
 
@@ -54,6 +75,30 @@ static NSString *const JVOProductName = @"Jarvis Voice";
     if (self.statusItem) {
         [[NSStatusBar systemStatusBar] removeStatusItem:self.statusItem];
         self.statusItem = nil;
+    }
+}
+
+- (void)enableLoginItemIfNeeded {
+    if (self.loginItem.enabled || self.loginItem.requiresApproval) {
+        return;
+    }
+    NSError *error = nil;
+    if (![self.loginItem setEnabled:YES error:&error]) {
+        [self showNotificationWithTitle:@"Jarvis Login Item"
+                                   body:error.localizedDescription ?: @"Could not enable launch at login."];
+    }
+}
+
+- (void)setListeningEnabled:(BOOL)listeningEnabled {
+    if (_listeningEnabled == listeningEnabled) {
+        [self updateUIOnMainThread];
+        return;
+    }
+    _listeningEnabled = listeningEnabled;
+    [NSUserDefaults.standardUserDefaults setBool:listeningEnabled forKey:JVOListeningEnabledDefaultsKey];
+    [self updateUIOnMainThread];
+    if (self.listeningChangedHandler) {
+        self.listeningChangedHandler(listeningEnabled);
     }
 }
 
@@ -246,6 +291,10 @@ static NSString *const JVOProductName = @"Jarvis Voice";
             (void)error;
         }];
     }];
+}
+
+- (void)showNotificationWithTitle:(NSString *)title body:(NSString *)body {
+    [self postNotificationWithTitle:title body:body];
 }
 
 - (void)postNotificationWithTitle:(NSString *)title body:(NSString *)body {

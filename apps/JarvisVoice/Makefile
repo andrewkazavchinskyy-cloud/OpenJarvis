@@ -6,7 +6,8 @@ APP_OBJECT_DIR := $(BUILD_DIR)/app-objects
 TEST_OBJECT_DIR := $(BUILD_DIR)/test-objects
 APP_DIR := $(BUILD_DIR)/$(BUNDLE_NAME)
 APP_BINARY := $(BUILD_DIR)/$(APP_NAME)
-TEST_BINARY := $(BUILD_DIR)/JarvisVoiceTests
+TEST_BIN_DIR := $(BUILD_DIR)/tests
+INSTALL_DIR ?= /Applications
 
 SOURCES := $(wildcard Sources/*.m)
 APP_OBJECTS := $(patsubst Sources/%.m,$(APP_OBJECT_DIR)/%.o,$(SOURCES))
@@ -14,6 +15,7 @@ TEST_SUPPORT_SOURCES := $(filter-out Sources/main.m,$(SOURCES))
 TEST_SOURCES := $(wildcard Tests/*.m)
 TEST_SUPPORT_OBJECTS := $(patsubst Sources/%.m,$(TEST_OBJECT_DIR)/Sources/%.o,$(TEST_SUPPORT_SOURCES))
 TEST_OBJECTS := $(patsubst Tests/%.m,$(TEST_OBJECT_DIR)/Tests/%.o,$(TEST_SOURCES))
+TEST_BINARIES := $(patsubst Tests/%.m,$(TEST_BIN_DIR)/%,$(TEST_SOURCES))
 DEPENDENCY_FILES := $(APP_OBJECTS:.o=.d) $(TEST_SUPPORT_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d)
 
 SDKROOT := $(shell xcrun --sdk macosx --show-sdk-path)
@@ -27,7 +29,7 @@ FRAMEWORKS := -framework AppKit -framework AVFoundation -framework AudioToolbox 
 SIGN_IDENTITY ?=
 SIGNING_IDENTITY := $(if $(strip $(SIGN_IDENTITY)),$(SIGN_IDENTITY),-)
 
-.PHONY: all app test verify clean
+.PHONY: all app test verify install clean
 
 all: verify
 
@@ -47,9 +49,9 @@ $(APP_BINARY): $(APP_OBJECTS)
 	@mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CFLAGS) $(APP_OBJECTS) $(FRAMEWORKS) -o "$@"
 
-$(TEST_BINARY): $(TEST_SUPPORT_OBJECTS) $(TEST_OBJECTS)
-	@mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CFLAGS) $(TEST_SUPPORT_OBJECTS) $(TEST_OBJECTS) $(FRAMEWORKS) -o "$@"
+$(TEST_BIN_DIR)/%: $(TEST_SUPPORT_OBJECTS) $(TEST_OBJECT_DIR)/Tests/%.o
+	@mkdir -p "$(TEST_BIN_DIR)"
+	$(CC) $(CFLAGS) $(TEST_SUPPORT_OBJECTS) $(TEST_OBJECT_DIR)/Tests/$*.o $(FRAMEWORKS) -o "$@"
 
 app: $(APP_BINARY) Resources/Info.plist Resources/JarvisVoice.entitlements
 	@rm -rf "$(APP_DIR)"
@@ -69,10 +71,13 @@ verify: app
 	@/usr/libexec/PlistBuddy -c "Print :com.apple.security.device.audio-input" \
 		"$(BUILD_DIR)/verified-entitlements.plist" | grep -qx true
 
-# Tests link every production source except Sources/main.m, so the test runner is
-# the only entry point and adding more Tests/*.m cannot duplicate the app main.
-test: $(TEST_BINARY)
-	"$(TEST_BINARY)"
+install: verify
+	@rm -rf "$(INSTALL_DIR)/$(BUNDLE_NAME)"
+	@ditto "$(APP_DIR)" "$(INSTALL_DIR)/$(BUNDLE_NAME)"
+
+# Every Tests/*.m file is an independent focused test executable with its own main.
+test: $(TEST_BINARIES)
+	@set -e; for test_binary in $(TEST_BINARIES); do "$$test_binary"; done
 
 clean:
 	@rm -rf "$(BUILD_DIR)"
