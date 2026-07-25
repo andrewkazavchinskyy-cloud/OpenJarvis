@@ -61,6 +61,18 @@ class TestAuthMiddleware:
         )
         assert resp.status_code == 200
 
+
+    def test_cors_preflight_is_not_blocked_by_auth(self, client):
+        resp = client.options(
+            "/v1/models",
+            headers={
+                "Origin": "http://tauri.localhost",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "authorization",
+            },
+        )
+        assert resp.status_code != 401
+
     def test_health_exempt(self, client):
         resp = client.get("/health")
         assert resp.status_code == 200
@@ -76,6 +88,16 @@ class TestAuthMiddleware:
     def test_metrics_accepts_valid_key(self, client):
         resp = client.get("/metrics", headers={"Authorization": "Bearer oj_sk_test123"})
         assert resp.status_code == 200
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/v1/connectors/gmail/oauth/start",
+            "/v1/connectors/gmail/oauth/callback",
+        ],
+    )
+    def test_browser_oauth_navigation_is_exempt(self, path):
+        assert AuthMiddleware._requires_auth(path) is False
 
     def test_no_key_configured_allows_all(self):
         client = TestClient(_make_app(""))

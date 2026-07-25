@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -191,6 +192,7 @@ def build_google_auth_url(
     client_id: str,
     redirect_uri: str = _DEFAULT_REDIRECT_URI,
     scopes: Optional[List[str]] = None,
+    state: str = "",
 ) -> str:
     """Build a Google OAuth2 consent URL.
 
@@ -221,6 +223,8 @@ def build_google_auth_url(
         "access_type": "offline",
         "prompt": "consent",
     }
+    if state:
+        params["state"] = state
     return f"{_GOOGLE_AUTH_ENDPOINT}?{urlencode(params)}"
 
 
@@ -420,10 +424,12 @@ def run_oauth_flow(
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from urllib.parse import parse_qs, urlparse
 
+    state = secrets.token_urlsafe(32)
     auth_url = build_google_auth_url(
         client_id=client_id,
         redirect_uri=redirect_uri,
         scopes=scopes,
+        state=state,
     )
 
     # Mutable containers used by the callback handler closure.
@@ -434,6 +440,14 @@ def run_oauth_flow(
         def do_GET(self) -> None:  # noqa: N802 — required override name
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
+            if (
+                ("code" in params or "error" in params)
+                and not secrets.compare_digest(params.get("state", [""])[0], state)
+            ):
+                error.append("invalid_state")
+                self.send_response(400)
+                self.end_headers()
+                return
 
             if "code" in params:
                 auth_code.append(params["code"][0])
@@ -539,6 +553,7 @@ def _wait_for_callback_code(
     port: int = 8789,
     path: str = "/callback",
     timeout: int = 120,
+    expected_state: str = "",
 ) -> str:
     """Start a localhost HTTP server and wait for ``?code=`` on *path*.
 
@@ -553,6 +568,18 @@ def _wait_for_callback_code(
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             params = parse_qs(urlparse(self.path).query)
+            if (
+                ("code" in params or "error" in params)
+                and expected_state
+                and not secrets.compare_digest(
+                    params.get("state", [""])[0],
+                    expected_state,
+                )
+            ):
+                error.append("invalid_state")
+                self.send_response(400)
+                self.end_headers()
+                return
             if "code" in params:
                 auth_code.append(params["code"][0])
                 self.send_response(200)
@@ -680,11 +707,13 @@ def run_connector_oauth(
     )
 
     # Build auth URL
+    state = secrets.token_urlsafe(32)
     params: Dict[str, str] = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
         "scope": " ".join(provider.scopes),
+        "state": state,
         **provider.extra_auth_params,
     }
     auth_url = f"{provider.auth_endpoint}?{urlencode(params)}"
@@ -695,6 +724,7 @@ def run_connector_oauth(
         host=provider.callback_host,
         port=provider.callback_port,
         path=provider.callback_path,
+        expected_state=state,
     )
 
     # Exchange code for tokens

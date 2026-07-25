@@ -42,13 +42,17 @@ export async function saveCloudKey(keyName: string, keyValue: string): Promise<v
 // This avoids hardcoding the port — the Rust backend is the single
 // source of truth for JARVIS_PORT.
 let _tauriApiBase: string | null = null;
+let _tauriApiKey = '';
 
 /** Pre-fetch the API base URL from the Tauri backend (call once at init). */
 export async function initApiBase(): Promise<void> {
   if (!isTauri()) return;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    _tauriApiBase = await invoke<string>('get_api_base');
+    [_tauriApiBase, _tauriApiKey] = await Promise.all([
+      invoke<string>('get_api_base'),
+      invoke<string>('get_local_api_key'),
+    ]);
   } catch {
     // Command may not exist on older builds; fall through to default.
   }
@@ -81,6 +85,14 @@ export const getBase = (): string => {
 // same settings blob as the API URL, with an optional build-time env override.
 // Returns '' when unset, so a keyless local server keeps working unchanged.
 export const getApiKey = (): string => {
+  const settingsUrl = getSettingsApiUrl();
+  if (
+    isTauri() &&
+    _tauriApiKey &&
+    (!settingsUrl || settingsUrl === _tauriApiBase)
+  ) {
+    return _tauriApiKey;
+  }
   try {
     const raw = localStorage.getItem('openjarvis-settings');
     if (raw) {
@@ -88,6 +100,7 @@ export const getApiKey = (): string => {
       if (parsed.apiKey) return String(parsed.apiKey);
     }
   } catch {}
+  if (isTauri() && settingsUrl && settingsUrl !== _tauriApiBase) return '';
   if (import.meta.env.VITE_OPENJARVIS_API_KEY) {
     return import.meta.env.VITE_OPENJARVIS_API_KEY as string;
   }
@@ -136,7 +149,7 @@ export interface SetupStatus {
   server_ready: boolean;
   model_ready: boolean;
   error: string | null;
-  source?: 'ollama' | 'custom'; // drives source-aware setup labels
+  source?: 'ollama' | 'custom' | 'codex'; // drives source-aware setup labels
 }
 
 export async function getSetupStatus(): Promise<SetupStatus | null> {
@@ -272,7 +285,10 @@ export async function checkHealth(): Promise<boolean> {
   // reach the backend.
   const probe = async (url: string): Promise<boolean> => {
     try {
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: authHeaders(),
+      });
       return res.ok;
     } catch {
       return false;
@@ -540,8 +556,8 @@ export async function bindAgentChannel(
   channelType: string,
   config?: Record<string, unknown>,
 ): Promise<ChannelBinding> {
-  const res = await fetch(
-    `${getBase()}/v1/managed-agents/${agentId}/channels`,
+  const res = await apiFetch(
+    `/v1/managed-agents/${agentId}/channels`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -560,8 +576,8 @@ export async function unbindAgentChannel(
   agentId: string,
   bindingId: string,
 ): Promise<void> {
-  const res = await fetch(
-    `${getBase()}/v1/managed-agents/${agentId}/channels/${bindingId}`,
+  const res = await apiFetch(
+    `/v1/managed-agents/${agentId}/channels/${bindingId}`,
     { method: 'DELETE' },
   );
   if (!res.ok) throw new Error(`Failed: ${res.status}`);
@@ -1086,7 +1102,7 @@ export async function denyAction(actionId: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export type InferenceSource = {
-  kind: 'ollama' | 'custom';
+  kind: 'ollama' | 'custom' | 'codex';
   model?: string;
   host?: string;
   engine?: string;

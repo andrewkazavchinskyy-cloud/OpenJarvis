@@ -94,7 +94,16 @@ def _repopulate_registries() -> None:
                     pass
 
 
-def _run_serve(tmp_path, monkeypatch, *, build_spy, set_system_spy):
+def _run_serve(
+    tmp_path,
+    monkeypatch,
+    *,
+    build_spy,
+    set_system_spy,
+    engine_name="mock",
+    discover_engines_spy=None,
+    discover_models_spy=None,
+):
     """Invoke ``jarvis serve`` with all heavy/blocking pieces stubbed out.
 
     Returns the CliRunner result. The server is never actually started
@@ -124,10 +133,21 @@ def _run_serve(tmp_path, monkeypatch, *, build_spy, set_system_spy):
     engine = _fake_engine()
 
     monkeypatch.setattr(serve_mod, "load_config", lambda *a, **k: config)
-    monkeypatch.setattr(serve_mod, "get_engine", lambda *a, **k: ("mock", engine))
-    monkeypatch.setattr(serve_mod, "discover_engines", lambda *a, **k: {})
-    monkeypatch.setattr(serve_mod, "discover_models", lambda *a, **k: {})
-
+    monkeypatch.setattr(
+        serve_mod,
+        "get_engine",
+        lambda *a, **k: (engine_name, engine),
+    )
+    monkeypatch.setattr(
+        serve_mod,
+        "discover_engines",
+        discover_engines_spy or (lambda *a, **k: {}),
+    )
+    monkeypatch.setattr(
+        serve_mod,
+        "discover_models",
+        discover_models_spy or (lambda *a, **k: {}),
+    )
     # setup_security returns its own context; pass the engine straight through
     # so we don't need real guardrails wired up.
     sec = MagicMock()
@@ -147,7 +167,11 @@ def _run_serve(tmp_path, monkeypatch, *, build_spy, set_system_spy):
         ),
         patch("uvicorn.run", lambda *a, **k: None),
     ):
-        return CliRunner().invoke(cli, ["serve"], catch_exceptions=False)
+        return CliRunner().invoke(
+            cli,
+            ["serve", "--engine", engine_name],
+            catch_exceptions=False,
+        )
 
 
 def test_serve_does_not_call_systembuilder_build(tmp_path, monkeypatch):
@@ -208,3 +232,29 @@ def test_executor_receives_required_system_attrs(tmp_path, monkeypatch):
     assert system.engine is not None
     assert system.model == "test-model"
     assert system.config is not None
+
+
+def test_codex_profile_does_not_spawn_discovery_engine(tmp_path, monkeypatch):
+    """An explicit Codex profile owns exactly one app-server process."""
+    discover_engines_spy = MagicMock(
+        side_effect=AssertionError(
+            "Codex profile must not instantiate discovery engines"
+        )
+    )
+    discover_models_spy = MagicMock(
+        side_effect=AssertionError("Codex profile must reuse its selected engine")
+    )
+
+    result = _run_serve(
+        tmp_path,
+        monkeypatch,
+        build_spy=MagicMock(),
+        set_system_spy=MagicMock(),
+        engine_name="codex_app_server",
+        discover_engines_spy=discover_engines_spy,
+        discover_models_spy=discover_models_spy,
+    )
+
+    assert result.exit_code == 0, result.output
+    discover_engines_spy.assert_not_called()
+    discover_models_spy.assert_not_called()

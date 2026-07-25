@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import secrets
+import threading
+import time
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 # ``Request`` must be importable at *module* scope so that FastAPI can resolve
@@ -25,6 +28,37 @@ logger = logging.getLogger(__name__)
 
 # Module-level cache of connector instances (keyed by connector_id).
 _instances: Dict[str, Any] = {}
+
+_OAUTH_STATE_TTL_SECONDS = 600.0
+_oauth_states: Dict[str, tuple[str, float]] = {}
+_oauth_states_lock = threading.Lock()
+
+
+def _issue_oauth_state(connector_id: str) -> str:
+    """Create a short-lived, single-use OAuth state bound to one connector."""
+    now = time.monotonic()
+    state = secrets.token_urlsafe(32)
+    with _oauth_states_lock:
+        expired = [
+            key for key, (_, deadline) in _oauth_states.items() if deadline <= now
+        ]
+        for key in expired:
+            _oauth_states.pop(key, None)
+        _oauth_states[state] = (connector_id, now + _OAUTH_STATE_TTL_SECONDS)
+    return state
+
+
+def _consume_oauth_state(state: str, connector_id: str) -> bool:
+    """Atomically validate and consume an OAuth state value."""
+    if not state:
+        return False
+    with _oauth_states_lock:
+        record = _oauth_states.pop(state, None)
+    return bool(
+        record
+        and record[0] == connector_id
+        and record[1] > time.monotonic()
+    )
 
 
 def _ensure_connectors_registered() -> None:
@@ -514,6 +548,7 @@ def create_connectors_router():
             "redirect_uri": callback_url,
             "response_type": "code",
             "scope": " ".join(provider.scopes),
+            "state": _issue_oauth_state(connector_id),
             **provider.extra_auth_params,
         }
         auth_url = f"{provider.auth_endpoint}?{urlencode(params)}"
@@ -528,6 +563,7 @@ def create_connectors_router():
         request: Request,
         code: str = "",
         error: str = "",
+        state: str = "",
     ):
         """Handle OAuth callback from the provider."""
         from fastapi.responses import HTMLResponse
@@ -541,6 +577,8 @@ def create_connectors_router():
         )
 
         _ensure_connectors_registered()
+        if not _consume_oauth_state(state, connector_id):
+            raise HTTPException(400, "Invalid or expired OAuth state")
 
         if error:
             _style = "font-family:system-ui;text-align:center;padding:60px"

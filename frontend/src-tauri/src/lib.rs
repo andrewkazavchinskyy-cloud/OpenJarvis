@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 const OLLAMA_PORT: u16 = 11434;
 const JARVIS_PORT: u16 = 8000;
 const DESKTOP_UV_SYNC_COMMAND: &str =
-    "uv sync --extra desktop --extra inference-cloud --extra inference-google --group desktop-native";
+    "uv sync --inexact --extra desktop --extra inference-cloud --extra inference-google --group desktop-native";
 
 /// Small, fast model used when startup needs a default Ollama tag.
 const STARTUP_MODEL: &str = "qwen3.5:4b";
@@ -174,6 +174,17 @@ fn boot_plan(cfg: &InferenceConfig, ram_gb: f64) -> BootPlan {
                 ],
             }
         }
+        SourceKind::Codex => BootPlan {
+            launch_ollama: false,
+            model_to_pull: None,
+            engine_host: None,
+            serve_args: vec![
+                "--engine".into(),
+                "codex_app_server".into(),
+                "--agent".into(),
+                "orchestrator".into(),
+            ],
+        },
     }
 }
 
@@ -351,10 +362,32 @@ fn find_project_root() -> Option<std::path::PathBuf> {
 
     None
 }
-
 // ---------------------------------------------------------------------------
 // BackendManager — owns the Ollama + Jarvis server child processes
 // ---------------------------------------------------------------------------
+
+fn project_jarvis_executable(root: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        root.join(".venv").join("Scripts").join("jarvis.exe")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        root.join(".venv").join("bin").join("jarvis")
+    }
+}
+
+fn desktop_server_pid_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(home_dir())
+        .join(".openjarvis")
+        .join("desktop-server.pid")
+}
+
+fn desktop_ollama_pid_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(home_dir())
+        .join(".openjarvis")
+        .join("desktop-ollama.pid")
+}
 
 struct ChildHandle {
     child: tokio::process::Child,
@@ -362,7 +395,33 @@ struct ChildHandle {
 
 impl ChildHandle {
     async fn kill(&mut self) {
-        let _ = self.child.kill().await;
+        #[cfg(unix)]
+        {
+            if let Some(pid) = self.child.id() {
+                let process_group = format!("-{pid}");
+                let _ = tokio::process::Command::new("/bin/kill")
+                    .args(["-TERM", &process_group])
+                    .status()
+                    .await;
+                if tokio::time::timeout(
+                    Duration::from_secs(5),
+                    self.child.wait(),
+                )
+                .await
+                .is_err()
+                {
+                    let _ = tokio::process::Command::new("/bin/kill")
+                        .args(["-KILL", &process_group])
+                        .status()
+                        .await;
+                    let _ = self.child.wait().await;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill().await;
+        }
     }
 }
 
@@ -393,14 +452,16 @@ impl Default for BackendManager {
 
 impl BackendManager {
     async fn stop_all(&mut self) {
-        if let Some(ref mut h) = self.jarvis {
+        if let Some(h) = &mut self.jarvis {
             h.kill().await;
         }
         self.jarvis = None;
-        if let Some(ref mut h) = self.ollama {
+        let _ = std::fs::remove_file(desktop_server_pid_path());
+        if let Some(h) = &mut self.ollama {
             h.kill().await;
         }
         self.ollama = None;
+        let _ = std::fs::remove_file(desktop_ollama_pid_path());
     }
 }
 
@@ -917,7 +978,7 @@ fn check_jarvis_port_available() -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
-    // Decide the inference source (default Ollama) before launching anything.
+    // Decide the inference source before launching anything.
     let cfg = read_inference_config();
     let plan = boot_plan(&cfg, total_ram_gb());
     {
@@ -925,6 +986,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         s.source = match cfg.kind {
             SourceKind::Ollama => "ollama",
             SourceKind::Custom => "custom",
+            SourceKind::Codex => "codex",
         }
         .into();
     }
@@ -953,6 +1015,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 .stderr(std::process::Stdio::null());
             // Avoid LD_LIBRARY_PATH leak when running inside an AppImage (#455).
             prepare_subprocess_for_appimage(&mut sidecar_cmd);
+            #[cfg(unix)]
+            sidecar_cmd.process_group(0);
             match sidecar_cmd.spawn() {
                 Ok(child) => Some(child),
                 Err(_) => None,
@@ -960,6 +1024,13 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         };
 
         if let Some(child) = ollama_child {
+            if let Some(pid) = child.id() {
+                let pid_path = desktop_ollama_pid_path();
+                if let Some(parent) = pid_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(pid_path, pid.to_string());
+            }
             backend.lock().await.ollama = Some(ChildHandle { child });
         }
 
@@ -1051,7 +1122,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             s.model_ready = true;
             s.detail = "Model ready.".into();
         }
-    } else {
+    } else if matches!(cfg.kind, SourceKind::Custom) {
         // Custom OpenAI-compatible endpoint: never start Ollama, never download.
         let host = plan
             .engine_host
@@ -1088,6 +1159,14 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             s.model_ready = true;
             s.detail = "Connected to custom endpoint.".into();
         }
+    } else {
+        // Official Codex app-server: subscription auth stays inside the Codex
+        // process, with no local model runtime or model-weight download.
+        let mut s = status.lock().await;
+        s.phase = "model".into();
+        s.ollama_ready = true;
+        s.model_ready = true;
+        s.detail = "Using ChatGPT subscription through Codex app-server.".into();
     }
 
     // Phase 3: Start jarvis serve
@@ -1351,6 +1430,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     sync_cmd
         .args([
             "sync",
+            "--inexact",
             "--extra", "desktop",
             "--extra", "inference-cloud",
             "--extra", "inference-google",
@@ -1395,14 +1475,32 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         s.detail = format!("Starting API server from {}...", root.display());
     }
 
-    let mut cmd = tokio::process::Command::new(&uv_bin);
-    let mut serve_argv: Vec<String> = vec![
-        "run".into(),
-        "jarvis".into(),
-        "serve".into(),
-        "--port".into(),
-        JARVIS_PORT.to_string(),
-    ];
+    let direct_executable = project_jarvis_executable(root);
+    let (mut cmd, mut serve_argv, serve_options_offset) =
+        if direct_executable.exists() {
+            (
+                tokio::process::Command::new(direct_executable),
+                vec![
+                    "serve".into(),
+                    "--port".into(),
+                    JARVIS_PORT.to_string(),
+                ],
+                3,
+            )
+        } else {
+            (
+                tokio::process::Command::new(&uv_bin),
+                vec![
+                    "run".into(),
+                    "--no-sync".into(),
+                    "jarvis".into(),
+                    "serve".into(),
+                    "--port".into(),
+                    JARVIS_PORT.to_string(),
+                ],
+                6,
+            )
+        };
     serve_argv.extend(plan.serve_args.iter().cloned());
     // If the Ollama pull fell back to a different tag than planned, serve the
     // tag that is actually present. boot_plan always emits `--model` followed
@@ -1421,6 +1519,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .current_dir(root);
+    #[cfg(unix)]
+    cmd.process_group(0);
     // Avoid LD_LIBRARY_PATH leak when running inside an AppImage (#455) —
     // do this BEFORE cmd.env() calls below so our explicit cloud-key env
     // additions aren't accidentally stripped.
@@ -1429,6 +1529,9 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     // Inject cloud API keys from secure desktop storage.
     for (key, value) in read_cloud_keys() {
         cmd.env(&key, &value);
+    }
+    if let Some(key) = read_server_api_key() {
+        cmd.env("OPENJARVIS_API_KEY", key);
     }
     let jarvis_child = cmd.spawn();
 
@@ -1439,6 +1542,13 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             // buffer during startup logging and hanging the child before
             // it can bind its HTTP port — exactly the symptom in #309.
             let stderr_handle = child.stderr.take();
+            if let Some(pid) = child.id() {
+                let pid_path = desktop_server_pid_path();
+                if let Some(parent) = pid_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(pid_path, pid.to_string());
+            }
             let mut mgr = backend.lock().await;
             let tail = mgr.jarvis_stderr_tail.clone();
             mgr.jarvis = Some(ChildHandle { child });
@@ -1473,7 +1583,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 JARVIS_PORT,
                 // Show the args actually passed (after `serve --port <port>`),
                 // including any post-fallback `--model` override.
-                match serve_argv.get(5..) {
+                match serve_argv.get(serve_options_offset..) {
                     Some(rest) if !rest.is_empty() => format!(" {}", rest.join(" ")),
                     _ => String::new(),
                 },
@@ -1550,11 +1660,173 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 }
 
 // ---------------------------------------------------------------------------
+
+fn terminate_process_group_from_pid_file(
+    pid_path: std::path::PathBuf,
+    expected_command: &str,
+) {
+    let Ok(raw_pid) = std::fs::read_to_string(&pid_path) else {
+        return;
+    };
+    let Ok(pid) = raw_pid.trim().parse::<u32>() else {
+        let _ = std::fs::remove_file(pid_path);
+        return;
+    };
+    #[cfg(unix)]
+    {
+        let command = std::process::Command::new("ps")
+            .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .unwrap_or_default();
+        let pgid = std::process::Command::new("ps")
+            .args(["-o", "pgid=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|output| output.trim().parse::<u32>().ok());
+        if !command.contains(expected_command) || pgid != Some(pid) {
+            let _ = std::fs::remove_file(pid_path);
+            return;
+        }
+        let _ = std::process::Command::new("/bin/kill")
+            .args(["-TERM", &format!("-{pid}")])
+            .status();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let process = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .unwrap_or_default();
+        let executable = expected_command
+            .split_whitespace()
+            .next()
+            .unwrap_or(expected_command);
+        if !process.to_ascii_lowercase().contains(executable) {
+            let _ = std::fs::remove_file(pid_path);
+            return;
+        }
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .status();
+    }
+    let _ = std::fs::remove_file(pid_path);
+}
+
+fn terminate_desktop_process_groups() {
+    terminate_process_group_from_pid_file(
+        desktop_server_pid_path(),
+        "jarvis serve",
+    );
+    terminate_process_group_from_pid_file(
+        desktop_ollama_pid_path(),
+        "ollama serve",
+    );
+}
 // Tauri commands
 // ---------------------------------------------------------------------------
 
 fn api_base() -> String {
     format!("http://127.0.0.1:{}", JARVIS_PORT)
+}
+
+fn parse_env_value(contents: &str, key: &str) -> Option<String> {
+    contents.lines().find_map(|raw_line| {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return None;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let (name, value) = line.split_once('=')?;
+        if name.trim() != key {
+            return None;
+        }
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|inner| inner.strip_suffix('"'))
+            .or_else(|| {
+                value
+                    .strip_prefix('\'')
+                    .and_then(|inner| inner.strip_suffix('\''))
+            })
+            .unwrap_or(value);
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+fn read_server_api_key() -> Option<String> {
+    if let Ok(key) = std::env::var("OPENJARVIS_API_KEY") {
+        let key = key.trim();
+        if !key.is_empty() {
+            return Some(key.to_string());
+        }
+    }
+
+    let config_dir = std::path::PathBuf::from(home_dir()).join(".openjarvis");
+    let env_path = config_dir.join("server.env");
+    if let Ok(contents) = std::fs::read_to_string(env_path) {
+        if let Some(key) = parse_env_value(&contents, "OPENJARVIS_API_KEY") {
+            return Some(key);
+        }
+    }
+
+    let config = std::fs::read_to_string(config_dir.join("config.toml")).ok()?;
+    let document = config.parse::<toml_edit::DocumentMut>().ok()?;
+    document
+        .get("server")?
+        .get("auth")?
+        .get("api_key")?
+        .as_str()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+}
+
+fn authenticated_local_request(
+    request: reqwest::RequestBuilder,
+    url: &str,
+) -> reqwest::RequestBuilder {
+    let is_loopback = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+        .is_some_and(|host| {
+            let host = host.trim_start_matches('[').trim_end_matches(']');
+            host.eq_ignore_ascii_case("localhost")
+                || host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|address| address.is_loopback())
+        });
+    if !is_loopback {
+        return request;
+    }
+    match read_server_api_key() {
+        Some(key) => request.bearer_auth(key),
+        None => request,
+    }
+}
+
+async fn authenticated_local_get(url: String) -> Result<serde_json::Value, String> {
+    let client = reqwest::Client::new();
+    let request = client.get(&url);
+    let resp = authenticated_local_request(request, &url)
+        .send()
+        .await
+        .map_err(|e| format!("Connection failed: {}", e))?;
+    resp.json()
+        .await
+        .map_err(|e| format!("Invalid response: {}", e))
+}
+
+#[tauri::command]
+fn get_local_api_key() -> String {
+    read_server_api_key().unwrap_or_default()
 }
 
 #[tauri::command]
@@ -1609,12 +1881,7 @@ async fn fetch_energy(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/telemetry/energy", base))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/telemetry/energy", base)).await
 }
 
 #[tauri::command]
@@ -1624,12 +1891,7 @@ async fn fetch_telemetry(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/telemetry/stats", base))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/telemetry/stats", base)).await
 }
 
 #[tauri::command]
@@ -1639,12 +1901,7 @@ async fn fetch_traces(api_url: String, limit: u32) -> Result<serde_json::Value, 
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/traces?limit={}", base, limit))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/traces?limit={}", base, limit)).await
 }
 
 #[tauri::command]
@@ -1654,12 +1911,7 @@ async fn fetch_trace(api_url: String, trace_id: String) -> Result<serde_json::Va
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/traces/{}", base, trace_id))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/traces/{}", base, trace_id)).await
 }
 
 #[tauri::command]
@@ -1669,12 +1921,7 @@ async fn fetch_learning_stats(api_url: String) -> Result<serde_json::Value, Stri
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/learning/stats", base))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/learning/stats", base)).await
 }
 
 #[tauri::command]
@@ -1684,12 +1931,7 @@ async fn fetch_learning_policy(api_url: String) -> Result<serde_json::Value, Str
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/learning/policy", base))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/learning/policy", base)).await
 }
 
 #[tauri::command]
@@ -1699,12 +1941,7 @@ async fn fetch_memory_stats(api_url: String) -> Result<serde_json::Value, String
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/memory/stats", base))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/memory/stats", base)).await
 }
 
 #[tauri::command]
@@ -1718,13 +1955,13 @@ async fn search_memory(
     } else {
         api_url
     };
+    let url = format!("{}/v1/memory/search", base);
     let client = reqwest::Client::new();
-    let resp = client
-        .post(format!("{}/v1/memory/search", base))
-        .json(&serde_json::json!({"query": query, "top_k": top_k}))
-        .send()
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
+    let resp = authenticated_local_request(client.post(&url), &url)
+    .json(&serde_json::json!({"query": query, "top_k": top_k}))
+    .send()
+    .await
+    .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
         .await
         .map_err(|e| format!("Invalid response: {}", e))
@@ -1737,12 +1974,7 @@ async fn fetch_agents(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/agents", base))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/agents", base)).await
 }
 
 #[tauri::command]
@@ -1752,7 +1984,10 @@ async fn fetch_models(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/models", base))
+    let url = format!("{}/v1/models", base);
+    let client = reqwest::Client::new();
+    let resp = authenticated_local_request(client.get(&url), &url)
+        .send()
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1855,12 +2090,7 @@ async fn fetch_savings(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/savings", base))
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
-    resp.json()
-        .await
-        .map_err(|e| format!("Invalid response: {}", e))
+    authenticated_local_get(format!("{}/v1/savings", base)).await
 }
 
 /// Transcribe audio via the speech API endpoint.
@@ -1880,8 +2110,7 @@ async fn transcribe_audio(
 
     let form = reqwest::multipart::Form::new().part("file", part);
 
-    let resp = client
-        .post(&url)
+    let resp = authenticated_local_request(client.post(&url), &url)
         .multipart(form)
         .send()
         .await
@@ -2162,6 +2391,7 @@ async fn set_inference_source(
     let kind = match kind.as_str() {
         "ollama" => SourceKind::Ollama,
         "custom" => SourceKind::Custom,
+        "codex" => SourceKind::Codex,
         other => return Err(format!("Unknown inference source kind: {:?}", other)),
     };
     let cfg = InferenceConfig {
@@ -2232,6 +2462,7 @@ async fn delete_ollama_model(model_name: String) -> Result<serde_json::Value, St
 enum SourceKind {
     Ollama,
     Custom,
+    Codex,
 }
 
 impl Default for SourceKind {
@@ -2324,7 +2555,9 @@ fn normalize_host(raw: &str) -> String {
 #[tauri::command]
 async fn speech_health(api_url: String) -> Result<serde_json::Value, String> {
     let url = format!("{}/v1/speech/health", api_url);
-    let resp = reqwest::get(&url)
+    let client = reqwest::Client::new();
+    let resp = authenticated_local_request(client.get(&url), &url)
+        .send()
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     let body: serde_json::Value = resp
@@ -2583,7 +2816,13 @@ mod native_overlay {
         // ("\/" is valid JSON — resolves back to "/" when parsed.)
         let saved = load_conversation().replace("</", "<\\/");
         let cloud = cloud_models_json();
+        let api_key = serde_json::to_string(
+            &super::read_server_api_key().unwrap_or_default(),
+        )
+        .unwrap_or_else(|_| "\"\"".to_string())
+        .replace("</", "<\\/");
         let filled = html
+            .replace("__API_KEY__", &api_key)
             .replace("__SAVED_MESSAGES__", &saved)
             .replace("__CLOUD_MODELS__", &cloud);
         let base_str = nsstring(&format!("http://127.0.0.1:{}", api_port));
@@ -2732,6 +2971,7 @@ pub fn run() {
 
     let boot_backend_ref = backend.clone();
     let boot_status_ref = status.clone();
+    let shutdown_backend = backend.clone();
 
     tauri::Builder::default()
         .manage(backend.clone())
@@ -2821,6 +3061,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_setup_status,
             get_api_base,
+            get_local_api_key,
             start_backend,
             stop_backend,
             check_health,
@@ -2851,17 +3092,21 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenJarvis Desktop")
-        .run(move |_app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
-                let b = backend.clone();
-                tauri::async_runtime::spawn(async move {
-                    b.lock().await.stop_all().await;
+        .run(move |_app, event| match event {
+            tauri::RunEvent::ExitRequested { .. } => {
+                let backend = shutdown_backend.clone();
+                tauri::async_runtime::block_on(async move {
+                    backend.lock().await.stop_all().await;
                 });
+                terminate_desktop_process_groups();
             }
+            tauri::RunEvent::Exit => {
+                terminate_desktop_process_groups();
+            }
+            _ => {}
         });
 }
 
-// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -2871,7 +3116,8 @@ mod tests {
         boot_plan, default_local_model, format_extension_import_failure,
         format_missing_rust_toolchain, format_port_unavailable, format_uv_sync_failure,
         format_uv_sync_spawn_error, matching_installed_model, model_names_match, normalize_host,
-        parse_inference_config, parse_ollama_model_names, preferred_installed_model,
+        parse_env_value, parse_inference_config, parse_ollama_model_names,
+        preferred_installed_model,
         should_persist_resolved_model, startup_installed_model, upsert_engine_host,
         uv_sync_stderr_tail, InferenceConfig, SourceKind, DESKTOP_UV_SYNC_COMMAND,
     };
@@ -3070,6 +3316,17 @@ mod tests {
     }
 
     #[test]
+    fn parse_env_value_reads_exported_and_quoted_values() {
+        let contents = "# comment\nexport OPENJARVIS_API_KEY='local-test-key'\n";
+        assert_eq!(
+            parse_env_value(contents, "OPENJARVIS_API_KEY").as_deref(),
+            Some("local-test-key")
+        );
+        assert!(parse_env_value(contents, "MISSING_API_KEY").is_none());
+    }
+
+
+    #[test]
     fn resolved_model_is_only_persisted_when_no_model_was_configured() {
         let default_cfg = InferenceConfig { kind: SourceKind::Ollama, ..Default::default() };
         assert!(should_persist_resolved_model(&default_cfg));
@@ -3107,6 +3364,14 @@ mod tests {
     }
 
     #[test]
+    fn parse_reads_codex_source() {
+        let cfg = parse_inference_config(r#"{"kind":"codex"}"#);
+        assert!(matches!(cfg.kind, SourceKind::Codex));
+        assert!(cfg.model.is_none());
+        assert!(cfg.host.is_none());
+    }
+
+    #[test]
     fn normalize_host_strips_trailing_slash_and_v1() {
         assert_eq!(normalize_host("http://localhost:1234/v1"), "http://localhost:1234");
         assert_eq!(normalize_host("http://localhost:1234/v1/"), "http://localhost:1234");
@@ -3134,6 +3399,27 @@ mod tests {
         };
         let plan = boot_plan(&cfg, 16.0);
         assert_eq!(plan.model_to_pull.as_deref(), Some("qwen3.5:9b"));
+    }
+
+    #[test]
+    fn boot_plan_codex_skips_local_models_and_uses_orchestrator() {
+        let cfg = InferenceConfig {
+            kind: SourceKind::Codex,
+            ..Default::default()
+        };
+        let plan = boot_plan(&cfg, 16.0);
+        assert!(!plan.launch_ollama);
+        assert!(plan.model_to_pull.is_none());
+        assert!(plan.engine_host.is_none());
+        assert!(plan
+            .serve_args
+            .windows(2)
+            .any(|w| w == ["--engine", "codex_app_server"]));
+        assert!(plan
+            .serve_args
+            .windows(2)
+            .any(|w| w == ["--agent", "orchestrator"]));
+        assert!(!plan.serve_args.iter().any(|arg| arg == "--model"));
     }
 
     #[test]

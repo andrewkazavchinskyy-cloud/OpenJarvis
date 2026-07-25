@@ -146,7 +146,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
 
         {/* Steps */}
         <div className="flex flex-col gap-2 mb-8">
-          {(status?.source === 'custom'
+          {(status?.source === 'custom' || status?.source === 'codex'
             ? [
                 { key: 'ollama_ready' as const, label: 'Inference Engine', icon: Cpu, detail: 'Connecting to your server...' },
                 { key: 'model_ready' as const, label: 'Endpoint', icon: Database, detail: 'Checking endpoint...' },

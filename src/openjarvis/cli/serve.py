@@ -183,7 +183,7 @@ def serve(
         or os.environ.get("GOOGLE_API_KEY")
         or os.environ.get("OPENROUTER_API_KEY")
     )
-    if _has_cloud and engine_name != "cloud":
+    if _has_cloud and engine_name not in {"cloud", "codex_app_server"}:
         try:
             from openjarvis.engine.cloud import CloudEngine
 
@@ -219,26 +219,37 @@ def serve(
     except Exception as exc:
         logger.debug("Engine instrumentation failed: %s", exc)
 
-    # Discover models
-    all_engines = discover_engines(config)
-    all_models = discover_models(all_engines)
+    # Codex model discovery must reuse the selected long-lived engine. Running
+    # generic discovery here constructs a second app-server client that remains
+    # resident for the lifetime of the desktop server.
+    if engine_name == "codex_app_server":
+        all_engines = []
+        all_models = {engine_name: engine.list_models()}
+    else:
+        all_engines = discover_engines(config)
+        all_models = discover_models(all_engines)
     for ek, model_ids in all_models.items():
         merge_discovered_models(ek, model_ids)
 
-    multi_entries = [(engine_name, engine)]
-    for discovered_name, discovered_engine in all_engines:
-        if discovered_name != engine_name:
-            multi_entries.append((discovered_name, discovered_engine))
-    if cloud_engine is not None:
-        multi_entries.append(("cloud", cloud_engine))
+    # The official Codex app-server owns its subscription model catalogue and
+    # authentication lifecycle. Do not merge unrelated discovered engines into
+    # this explicit profile: doing so hides Codex models behind MultiEngine and
+    # starts providers the user did not select.
+    if engine_name != "codex_app_server":
+        multi_entries = [(engine_name, engine)]
+        for discovered_name, discovered_engine in all_engines:
+            if discovered_name != engine_name:
+                multi_entries.append((discovered_name, discovered_engine))
+        if cloud_engine is not None:
+            multi_entries.append(("cloud", cloud_engine))
 
-    if len(multi_entries) > 1:
-        from openjarvis.engine.multi import MultiEngine
+        if len(multi_entries) > 1:
+            from openjarvis.engine.multi import MultiEngine
 
-        engine = MultiEngine(multi_entries)
-        engine_name = "multi"
-        all_models[engine_name] = engine.list_models()
-        merge_discovered_models(engine_name, all_models[engine_name])
+            engine = MultiEngine(multi_entries)
+            engine_name = "multi"
+            all_models[engine_name] = engine.list_models()
+            merge_discovered_models(engine_name, all_models[engine_name])
 
     # Resolve model
     configured_model = (

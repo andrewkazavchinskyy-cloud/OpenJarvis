@@ -166,6 +166,42 @@ class TestClaudeCodeRun:
         assert result.tool_results == []
         assert result.metadata["message_count"] == 3
 
+    def test_uses_authenticated_cli_without_copying_api_key(self):
+        agent = self._make_agent(api_key="")
+        proc = _mock_proc(
+            stdout=json.dumps(
+                {
+                    "result": "Hello from Claude CLI!",
+                    "session_id": "session-1",
+                    "duration_ms": 42,
+                    "num_turns": 1,
+                }
+            )
+        )
+
+        with (
+            patch("shutil.which", return_value="/usr/local/bin/claude"),
+            patch("subprocess.run", return_value=proc) as mock_run,
+        ):
+            result = agent.run("Say hello")
+
+        assert result.content == "Hello from Claude CLI!"
+        assert result.metadata["provider"] == "claude_cli"
+        command = mock_run.call_args.args[0]
+        assert command[0] == "/usr/local/bin/claude"
+        assert command[command.index("--tools") + 1] == ""
+        assert mock_run.call_args.kwargs["input"] == "Say hello"
+        assert "api_key" not in mock_run.call_args.kwargs
+
+    def test_cli_auth_is_required_when_no_explicit_api_key(self):
+        agent = self._make_agent(api_key="")
+
+        with patch("shutil.which", return_value=None):
+            result = agent.run("Say hello")
+
+        assert result.metadata["error_type"] == "authentication"
+        assert "authenticated Claude CLI" in result.content
+
     def test_run_with_tool_results(self):
         agent = self._make_agent()
         output = _wrap_output(

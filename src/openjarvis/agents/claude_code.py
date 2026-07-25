@@ -136,6 +136,74 @@ class ClaudeCodeAgent(BaseAgent):
     # Run
     # ------------------------------------------------------------------
 
+    def _run_authenticated_cli(self, input: str, executable: str) -> AgentResult:
+        """Run one inference-only turn through the user's Claude CLI session."""
+        command = [
+            executable,
+            "-p",
+            "--output-format",
+            "json",
+            "--permission-mode",
+            "plan",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--safe-mode",
+        ]
+        if self._system_prompt:
+            command.extend(["--system-prompt", self._system_prompt])
+
+        try:
+            proc = subprocess.run(
+                command,
+                cwd=self._workspace,
+                input=input,
+                capture_output=True,
+                text=True,
+                timeout=self._timeout,
+            )
+        except subprocess.TimeoutExpired:
+            self._emit_turn_end(turns=1, error=True)
+            return AgentResult(
+                content=f"Claude CLI timed out after {self._timeout}s.",
+                turns=1,
+                metadata={"error": True, "error_type": "timeout"},
+            )
+
+        if proc.returncode != 0:
+            self._emit_turn_end(turns=1, error=True)
+            return AgentResult(
+                content=f"Claude CLI failed with exit code {proc.returncode}.",
+                turns=1,
+                metadata={"error": True, "returncode": proc.returncode},
+            )
+
+        try:
+            payload = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            self._emit_turn_end(turns=1, error=True)
+            return AgentResult(
+                content="Claude CLI returned malformed JSON.",
+                turns=1,
+                metadata={"error": True, "parse_error": True},
+            )
+
+        content = payload.get("result", "")
+        if not isinstance(content, str):
+            content = str(content)
+        metadata = {
+            "provider": "claude_cli",
+            "session_id": payload.get("session_id", ""),
+            "duration_ms": payload.get("duration_ms", 0),
+            "num_turns": payload.get("num_turns", 1),
+        }
+        self._emit_turn_end(turns=1)
+        return AgentResult(
+            content=content,
+            turns=1,
+            metadata=metadata,
+        )
+
     def run(
         self,
         input: str,
@@ -148,6 +216,20 @@ class ClaudeCodeAgent(BaseAgent):
         reads sentinel-delimited JSON output from stdout.
         """
         self._emit_turn_start(input)
+        if not self._api_key:
+            claude = shutil.which("claude")
+            if claude is None:
+                self._emit_turn_end(turns=1, error=True)
+                return AgentResult(
+                    content=(
+                        "Claude Code requires an authenticated Claude CLI or "
+                        "an ANTHROPIC_API_KEY."
+                    ),
+                    turns=1,
+                    metadata={"error": True, "error_type": "authentication"},
+                )
+            return self._run_authenticated_cli(input, claude)
+
 
         runner_dir = self._ensure_runner()
 

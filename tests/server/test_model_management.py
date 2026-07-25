@@ -245,6 +245,38 @@ class TestStreamingResilience:
         # Agent.run should NOT have been called
         agent.run.assert_not_called()
 
+    def test_codex_subscription_model_streams_through_selected_engine(self):
+        engine = _make_engine(
+            engine_id="codex_app_server",
+            models=["gpt-5.6-sol"],
+        )
+        client = TestClient(_app(engine, engine_name="codex_app_server"))
+
+        with patch(
+            "openjarvis.server.cloud_router.stream_cloud",
+            side_effect=AssertionError("Codex subscription model routed to cloud"),
+        ):
+            resp = client.post(
+                "/v1/chat/completions",
+                json={
+                    "model": "gpt-5.6-sol",
+                    "messages": [{"role": "user", "content": "Hello"}],
+                    "stream": True,
+                },
+            )
+
+        assert resp.status_code == 200
+        chunks = [
+            json.loads(line[5:].strip())
+            for line in resp.text.strip().splitlines()
+            if line.startswith("data:") and "[DONE]" not in line
+        ]
+        assert "".join(
+            chunk["choices"][0]["delta"].get("content") or ""
+            for chunk in chunks
+        ) == "Hello world"
+        assert chunks[-1]["telemetry"]["engine"] == "codex_app_server"
+
 
 # ---------------------------------------------------------------------------
 # Models endpoint
@@ -264,6 +296,41 @@ class TestModelsEndpointExtended:
         assert "qwen3.5:4b" in ids
         assert "qwen3.5:9b" in ids
         assert "qwen3:0.6b" in ids
+
+    def test_codex_subscription_models_remain_visible(self):
+        engine = _make_engine(
+            engine_id="codex_app_server",
+            models=["gpt-5.6-sol", "gpt-5.4"],
+        )
+        client = TestClient(_app(engine, engine_name="codex_app_server"))
+
+        resp = client.get("/v1/models")
+
+        assert resp.status_code == 200
+        assert [model["id"] for model in resp.json()["data"]] == [
+            "gpt-5.6-sol",
+            "gpt-5.4",
+        ]
+
+    def test_instrumented_codex_subscription_models_remain_visible(self):
+        inner = _make_engine(
+            engine_id="codex_app_server",
+            models=["gpt-5.6-sol", "gpt-5.4"],
+        )
+        engine = _make_engine(
+            engine_id="instrumented",
+            models=["gpt-5.6-sol", "gpt-5.4"],
+        )
+        engine._inner = inner
+        client = TestClient(_app(engine, engine_name="codex_app_server"))
+
+        resp = client.get("/v1/models")
+
+        assert resp.status_code == 200
+        assert [model["id"] for model in resp.json()["data"]] == [
+            "gpt-5.6-sol",
+            "gpt-5.4",
+        ]
 
     def test_models_empty_engine(self):
         """When engine.list_models() returns empty, endpoint still succeeds."""

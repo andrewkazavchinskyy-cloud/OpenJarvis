@@ -273,6 +273,8 @@ export function SettingsPage() {
     try {
       if (srcKind === 'custom') {
         await setInferenceSource({ kind: 'custom', host: customHost, model: customModel, engine: customEngine, apiKey: customKey || undefined });
+      } else if (srcKind === 'codex') {
+        await setInferenceSource({ kind: 'codex' });
       } else {
         await setInferenceSource({ kind: 'ollama' });
       }
@@ -463,6 +465,7 @@ export function SettingsPage() {
                 style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
               >
                 <option value="ollama">Bundled Ollama (default)</option>
+                <option value="codex">ChatGPT subscription via Codex</option>
                 <option value="custom">Custom OpenAI-compatible server</option>
               </select>
             </SettingRow>

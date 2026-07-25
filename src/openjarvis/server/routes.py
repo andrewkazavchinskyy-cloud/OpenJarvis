@@ -45,6 +45,21 @@ def _to_messages(chat_messages) -> list[Message]:
     return messages
 
 
+def _active_engine_id(engine: Any) -> str:
+    """Return the selected engine identity through transparent wrappers."""
+    engine_id = str(getattr(engine, "engine_id", ""))
+    if engine_id == "instrumented":
+        engine_id = str(getattr(getattr(engine, "_inner", None), "engine_id", ""))
+    return engine_id
+
+
+def _codex_subscription_model(engine_id: str, model: str) -> bool:
+    """Return whether a model should use the authenticated Codex app-server."""
+    return engine_id == "codex_app_server" and model.startswith(
+        ("gpt-", "o1", "o3", "o4", "codex-")
+    )
+
+
 def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message]:
     """Prepend OpenJarvis's identity system prompt when the client omits one.
 
@@ -546,7 +561,13 @@ async def _handle_stream_tools(
     messages = _to_messages(req.messages)
     messages = _ensure_identity_prompt(messages, app_config)
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-    use_cloud = is_cloud_model(model)
+    engine_id = _active_engine_id(engine)
+    use_cloud = is_cloud_model(model) and not _codex_subscription_model(
+        engine_id, model
+    )
+    engine_label = "cloud" if use_cloud else (
+        "codex_app_server" if engine_id == "codex_app_server" else "ollama"
+    )
     query_text = ""
     for _m in reversed(req.messages):
         if _m.role == "user" and _m.content:
@@ -626,7 +647,7 @@ async def _handle_stream_tools(
         # Tag the finish chunk with the engine label, matching _handle_stream
         # so UI/telemetry consumers see the same field on the tools path.
         finish_dict.setdefault("telemetry", {})
-        finish_dict["telemetry"]["engine"] = "cloud" if use_cloud else "ollama"
+        finish_dict["telemetry"]["engine"] = engine_label
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()
         yield f"data: {_json.dumps(finish_dict)}\n\n"
@@ -687,7 +708,13 @@ async def _handle_stream(
 
     # Route directly to the right backend — bypasses engine routing entirely
     # so broken MultiEngine state can never misdirect requests.
-    use_cloud = is_cloud_model(model)
+    engine_id = _active_engine_id(engine)
+    use_cloud = is_cloud_model(model) and not _codex_subscription_model(
+        engine_id, model
+    )
+    engine_label = "cloud" if use_cloud else (
+        "codex_app_server" if engine_id == "codex_app_server" else "ollama"
+    )
 
     async def generate():
         started_at = time.time()
@@ -792,7 +819,7 @@ async def _handle_stream(
                 query=query_text,
                 result=full_content,
                 model=model,
-                engine="cloud" if use_cloud else "ollama",
+                engine=engine_label,
                 started_at=started_at,
                 ended_at=time.time(),
             )
@@ -825,7 +852,7 @@ async def _handle_stream(
         # We use the routing decision (use_cloud) directly rather than
         # unwrapping the engine chain, which can be in a broken state.
         finish_dict.setdefault("telemetry", {})
-        finish_dict["telemetry"]["engine"] = "cloud" if use_cloud else "ollama"
+        finish_dict["telemetry"]["engine"] = engine_label
 
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()
@@ -842,21 +869,22 @@ async def _handle_stream(
 
 @router.get("/v1/models")
 async def list_models(request: Request) -> ModelListResponse:
-    """List locally installed models (Ollama).
+    """List models available from the active engine.
 
-    Cloud models are not included here — they live in the Cloud Models tab
-    of the UI and are selected there, not from this endpoint.
+    Codex subscription models must remain visible to the desktop picker even
+    though they are cloud-hosted. Other engines retain the historical local
+    model filtering and Ollama fallback.
     """
     from openjarvis.server.cloud_router import is_cloud_model, list_local_models
 
-    # Prefer engine.list_models() so mock engines work in tests.
-    # Filter out any cloud model IDs that may appear via MultiEngine.
-    # Fall back to direct Ollama query only when the engine returns nothing.
     engine = request.app.state.engine
     all_ids = await asyncio.to_thread(engine.list_models)
-    model_ids = [m for m in all_ids if not is_cloud_model(m)]
-    if not model_ids:
-        model_ids = await list_local_models()
+    if _active_engine_id(engine) == "codex_app_server":
+        model_ids = all_ids
+    else:
+        model_ids = [m for m in all_ids if not is_cloud_model(m)]
+        if not model_ids:
+            model_ids = await list_local_models()
 
     return ModelListResponse(
         data=[ModelObject(id=mid) for mid in model_ids],

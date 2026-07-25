@@ -28,14 +28,17 @@ class MemoryStorage {
 beforeEach(() => {
   vi.resetModules();
   vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'test-anon-key');
-  (globalThis as unknown as { localStorage: MemoryStorage }).localStorage =
-    new MemoryStorage();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: new MemoryStorage(),
+  });
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  (globalThis as unknown as { localStorage?: MemoryStorage }).localStorage =
-    undefined;
+  Reflect.deleteProperty(globalThis, 'localStorage');
+  vi.doUnmock('@tauri-apps/api/core');
+  Reflect.deleteProperty(globalThis, 'window');
 });
 
 async function freshApi() {
@@ -61,6 +64,52 @@ describe('getApiKey', () => {
   it('returns empty string when the blob has no apiKey field', async () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ apiUrl: 'http://x' }));
     const { getApiKey } = await freshApi();
+    expect(getApiKey()).toBe('');
+  });
+
+  it('uses the native key for the matching local Tauri API', async () => {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { __TAURI_INTERNALS__: {} },
+    });
+    vi.doMock('@tauri-apps/api/core', () => ({
+      invoke: vi.fn((command: string) =>
+        Promise.resolve(
+          command === 'get_api_base'
+            ? 'http://127.0.0.1:8000'
+            : 'native-local-key',
+        ),
+      ),
+    }));
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ apiUrl: 'http://127.0.0.1:8000' }),
+    );
+    const { getApiKey, initApiBase } = await freshApi();
+    await initApiBase();
+    expect(getApiKey()).toBe('native-local-key');
+  });
+
+  it('never sends the native key to a configured remote API', async () => {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { __TAURI_INTERNALS__: {} },
+    });
+    vi.doMock('@tauri-apps/api/core', () => ({
+      invoke: vi.fn((command: string) =>
+        Promise.resolve(
+          command === 'get_api_base'
+            ? 'http://127.0.0.1:8000'
+            : 'native-local-key',
+        ),
+      ),
+    }));
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ apiUrl: 'https://remote.example' }),
+    );
+    const { getApiKey, initApiBase } = await freshApi();
+    await initApiBase();
     expect(getApiKey()).toBe('');
   });
 });

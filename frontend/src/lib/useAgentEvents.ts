@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { getBase } from './api';
+import { getApiKey, getBase } from './api';
 
 export interface AgentEvent {
   type: string;
@@ -17,9 +17,12 @@ function buildWsUrl(agentId?: string): string {
     origin = `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}`;
   }
   const path = '/v1/agents/events';
-  return agentId
-    ? `${origin}${path}?agent_id=${encodeURIComponent(agentId)}`
-    : `${origin}${path}`;
+  const query = new URLSearchParams();
+  if (agentId) query.set('agent_id', agentId);
+  const apiKey = getApiKey();
+  if (apiKey) query.set('token', apiKey);
+  const encoded = query.toString();
+  return `${origin}${path}${encoded ? `?${encoded}` : ''}`;
 }
 
 /**

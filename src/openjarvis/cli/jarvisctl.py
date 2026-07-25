@@ -11,6 +11,8 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 import click
 from rich.console import Console
@@ -67,6 +69,43 @@ def status() -> None:
         if engine is not None:
             engine.close()
     console.print(table)
+
+
+@jarvisctl.command()
+def probe() -> None:
+    """Probe the authenticated local API without displaying its credential."""
+    config = load_config()
+    key = _read_local_api_key()
+    if not key:
+        raise click.ClickException("No local API credential is configured")
+    base = f"http://{config.server.host}:{config.server.port}"
+    rows: list[tuple[str, str]] = []
+    for path, collection in (
+        ("/v1/models", "data"),
+        ("/v1/connectors", "connectors"),
+    ):
+        request = Request(
+            f"{base}{path}",
+            headers={"Authorization": f"Bearer {key}"},
+        )
+        try:
+            with urlopen(request, timeout=10) as response:
+                payload = json.load(response)
+                count = len(payload.get(collection, []))
+                rows.append((path, f"HTTP {response.status}, {count} items"))
+        except HTTPError as exc:
+            rows.append((path, f"HTTP {exc.code}"))
+        except (OSError, URLError, ValueError) as exc:
+            rows.append((path, type(exc).__name__))
+
+    table = Table(title="Jarvis authenticated API probe")
+    table.add_column("Endpoint")
+    table.add_column("Result")
+    for path, result in rows:
+        table.add_row(path, result)
+    console.print(table)
+    if not all(result.startswith("HTTP 200") for _, result in rows):
+        raise click.ClickException("Authenticated API probe failed")
 
 
 @jarvisctl.command()
@@ -232,15 +271,34 @@ def permissions() -> None:
 
 
 def _server_status(config: Any) -> str:
-    pid_file = get_config_dir() / "server.pid"
-    if not pid_file.exists():
-        return "stopped (on-demand)"
-    try:
-        pid = int(pid_file.read_text(encoding="utf-8").strip())
-        os.kill(pid, 0)
-    except (OSError, ValueError):
+    config_dir = get_config_dir()
+    pid_sources = (
+        (config_dir / "server.pid", "daemon"),
+        (config_dir / "desktop-server.pid", "desktop"),
+    )
+    stale = False
+    for pid_file, owner in pid_sources:
+        if not pid_file.exists():
+            continue
+        try:
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+            os.kill(pid, 0)
+        except (OSError, ValueError):
+            stale = True
+            continue
+        rss_kib = _command_output(["ps", "-o", "rss=", "-p", str(pid)])
+        try:
+            rss_mib = int(rss_kib.strip()) / 1024
+            memory = f", RSS {rss_mib:.1f} MiB"
+        except ValueError:
+            memory = ""
+        return (
+            f"running ({owner}) PID {pid} on "
+            f"{config.server.host}:{config.server.port}{memory}"
+        )
+    if stale:
         return "stopped (stale PID file)"
-    return f"running PID {pid} on {config.server.host}:{config.server.port}"
+    return "stopped (on-demand)"
 
 
 def _enabled_tools(config: Any) -> list[str]:
@@ -260,6 +318,34 @@ def _mode(path: Path) -> int:
 def _mode_text(path: Path) -> str:
     mode = _mode(path)
     return oct(mode) if mode else "missing"
+
+
+def _read_local_api_key() -> str:
+    key = os.environ.get("OPENJARVIS_API_KEY", "").strip()
+    if key:
+        return key
+
+    config_dir = get_config_dir()
+    env_path = config_dir / "server.env"
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if line.startswith("export "):
+                line = line.removeprefix("export ").strip()
+            name, separator, value = line.partition("=")
+            if separator and name.strip() == "OPENJARVIS_API_KEY":
+                return value.strip().strip("\"'")
+    except OSError:
+        pass
+
+    try:
+        import tomllib
+
+        with get_config_path().open("rb") as handle:
+            raw = tomllib.load(handle)
+        return str(raw.get("server", {}).get("auth", {}).get("api_key", "")).strip()
+    except (OSError, ValueError):
+        return ""
 
 
 def _command_output(argv: list[str]) -> str:

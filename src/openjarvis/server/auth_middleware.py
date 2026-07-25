@@ -25,7 +25,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
         self._api_key = api_key or os.environ.get("OPENJARVIS_API_KEY", "")
 
     async def dispatch(self, request: Request, call_next):  # noqa: ANN001
-        if self._api_key and self._requires_auth(request.url.path):
+        if (
+            request.method != "OPTIONS"
+            and self._api_key
+            and self._requires_auth(request.url.path)
+        ):
             auth = request.headers.get("Authorization", "")
             if not auth:
                 return JSONResponse(
@@ -51,6 +55,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
         by unauthenticated clients, so it is gated alongside ``/v1`` and
         ``/api``. ``/health`` stays open for liveness probes.
         """
+        # OAuth consent and callback are top-level browser navigations, which
+        # cannot attach the desktop's Authorization header. Provider `state`
+        # validation protects the callback; all connector data APIs stay gated.
+        if path.startswith("/v1/connectors/") and path.endswith(
+            ("/oauth/start", "/oauth/callback")
+        ):
+            return False
         return (
             path.startswith("/v1/")
             or path.startswith("/api/")
