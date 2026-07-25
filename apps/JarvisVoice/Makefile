@@ -1,47 +1,75 @@
 APP_NAME := JarvisVoice
 BUNDLE_NAME := Jarvis Voice.app
+BUNDLE_ID := com.andrej.jarvisvoice
 BUILD_DIR := .build
-OBJ_DIR := $(BUILD_DIR)/objects
+APP_OBJECT_DIR := $(BUILD_DIR)/app-objects
+TEST_OBJECT_DIR := $(BUILD_DIR)/test-objects
 APP_DIR := $(BUILD_DIR)/$(BUNDLE_NAME)
+APP_BINARY := $(BUILD_DIR)/$(APP_NAME)
+TEST_BINARY := $(BUILD_DIR)/JarvisVoiceTests
+
 SOURCES := $(wildcard Sources/*.m)
-OBJECTS := $(patsubst Sources/%.m,$(OBJ_DIR)/%.o,$(SOURCES))
-TEST_SOURCES := $(filter-out Sources/main.m,$(SOURCES)) $(wildcard Tests/*.m)
-TEST_BIN := $(BUILD_DIR)/JarvisVoiceTests
+APP_OBJECTS := $(patsubst Sources/%.m,$(APP_OBJECT_DIR)/%.o,$(SOURCES))
+TEST_SUPPORT_SOURCES := $(filter-out Sources/main.m,$(SOURCES))
+TEST_SOURCES := $(wildcard Tests/*.m)
+TEST_SUPPORT_OBJECTS := $(patsubst Sources/%.m,$(TEST_OBJECT_DIR)/Sources/%.o,$(TEST_SUPPORT_SOURCES))
+TEST_OBJECTS := $(patsubst Tests/%.m,$(TEST_OBJECT_DIR)/Tests/%.o,$(TEST_SOURCES))
+DEPENDENCY_FILES := $(APP_OBJECTS:.o=.d) $(TEST_SUPPORT_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d)
+
 SDKROOT := $(shell xcrun --sdk macosx --show-sdk-path)
 CC := xcrun --sdk macosx clang
-CFLAGS := -fobjc-arc -fblocks -fmodules -Wall -Wextra -Werror -mmacosx-version-min=13.0 -isysroot $(SDKROOT) -ISources
-FRAMEWORKS := -framework AppKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework CoreGraphics -framework Foundation -framework ServiceManagement -framework Speech -framework UserNotifications
-SIGN_IDENTITY ?= -
+CPPFLAGS := -ISources
+CFLAGS := -fobjc-arc -fblocks -fmodules -Wall -Wextra -Werror -MMD -MP \
+	-mmacosx-version-min=13.0 -isysroot $(SDKROOT)
+FRAMEWORKS := -framework AppKit -framework AVFoundation -framework AudioToolbox \
+	-framework CoreAudio -framework CoreGraphics -framework Foundation \
+	-framework ServiceManagement -framework Speech -framework UserNotifications
+SIGN_IDENTITY ?=
+SIGNING_IDENTITY := $(if $(strip $(SIGN_IDENTITY)),$(SIGN_IDENTITY),-)
 
-.PHONY: all app test clean install
+.PHONY: all app test verify clean
 
-all: app
+all: verify
 
-$(OBJ_DIR)/%.o: Sources/%.m
-	@mkdir -p $(OBJ_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+$(APP_OBJECT_DIR)/%.o: Sources/%.m
+	@mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c "$<" -o "$@"
 
-$(BUILD_DIR)/$(APP_NAME): $(OBJECTS)
-	@mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(OBJECTS) $(FRAMEWORKS) -o $@
+$(TEST_OBJECT_DIR)/Sources/%.o: Sources/%.m
+	@mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c "$<" -o "$@"
 
-app: $(BUILD_DIR)/$(APP_NAME) Resources/Info.plist
+$(TEST_OBJECT_DIR)/Tests/%.o: Tests/%.m
+	@mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c "$<" -o "$@"
+
+$(APP_BINARY): $(APP_OBJECTS)
+	@mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CFLAGS) $(APP_OBJECTS) $(FRAMEWORKS) -o "$@"
+
+$(TEST_BINARY): $(TEST_SUPPORT_OBJECTS) $(TEST_OBJECTS)
+	@mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CFLAGS) $(TEST_SUPPORT_OBJECTS) $(TEST_OBJECTS) $(FRAMEWORKS) -o "$@"
+
+app: $(APP_BINARY) Resources/Info.plist
 	@rm -rf "$(APP_DIR)"
 	@mkdir -p "$(APP_DIR)/Contents/MacOS" "$(APP_DIR)/Contents/Resources"
-	@cp "$(BUILD_DIR)/$(APP_NAME)" "$(APP_DIR)/Contents/MacOS/$(APP_NAME)"
+	@cp "$(APP_BINARY)" "$(APP_DIR)/Contents/MacOS/$(APP_NAME)"
 	@cp Resources/Info.plist "$(APP_DIR)/Contents/Info.plist"
-	@codesign --force --options runtime --timestamp=none --sign "$(SIGN_IDENTITY)" "$(APP_DIR)"
-	@codesign --verify --strict --verbose=1 "$(APP_DIR)"
+	@codesign --force --options runtime --timestamp=none --identifier "$(BUNDLE_ID)" \
+		--sign "$(SIGNING_IDENTITY)" "$(APP_DIR)"
 
-$(TEST_BIN): $(TEST_SOURCES)
-	@mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(TEST_SOURCES) $(FRAMEWORKS) -o $(TEST_BIN)
+verify: app
+	@plutil -lint "$(APP_DIR)/Contents/Info.plist"
+	@test -x "$(APP_DIR)/Contents/MacOS/$(APP_NAME)"
+	@codesign --verify --deep --strict --verbose=2 "$(APP_DIR)"
 
-test: $(TEST_BIN)
-	$(TEST_BIN)
-
-install: app
-	@ditto "$(APP_DIR)" "/Applications/$(BUNDLE_NAME)"
+# Tests link every production source except Sources/main.m, so the test runner is
+# the only entry point and adding more Tests/*.m cannot duplicate the app main.
+test: $(TEST_BINARY)
+	"$(TEST_BINARY)"
 
 clean:
-	@rm -rf $(BUILD_DIR)
+	@rm -rf "$(BUILD_DIR)"
+
+-include $(DEPENDENCY_FILES)
