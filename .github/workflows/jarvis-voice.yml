@@ -1,0 +1,45 @@
+name: JarvisVoice Native
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/JarvisVoice/**"
+      - ".github/workflows/jarvis-voice.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/JarvisVoice/**"
+      - ".github/workflows/jarvis-voice.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-voice-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-test-and-bundle:
+    runs-on: macos-14
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python for diagnostic privacy tests
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Compile and run native and diagnostics tests
+        working-directory: apps/JarvisVoice
+        run: make test
+
+      - name: Build and verify the signed app bundle
+        working-directory: apps/JarvisVoice
+        run: make verify
+
+      # Deliberately no artifact upload: CI must never collect microphone
+      # audio, unified logs, crash reports, prompts, or user-derived traces.

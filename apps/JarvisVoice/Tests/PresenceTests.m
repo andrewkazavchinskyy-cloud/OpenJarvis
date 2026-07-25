@@ -57,6 +57,7 @@ static NSMutableArray<NSString *> *JVOTestSuites;
 @interface JVOFakeAudioMonitor : NSObject <JVOAudioDeviceMonitoring>
 @property(nonatomic, copy, nullable) NSString *selectedDeviceUID;
 @property(nonatomic) BOOL selectedDeviceConnected;
+@property(nonatomic, copy) NSArray<JVOAudioInputDevice *> *availableInputDevices;
 @property(nonatomic, copy, nullable) JVOAudioDeviceChangeHandler changeHandler;
 - (void)setConnectedAndNotify:(BOOL)connected;
 @end
@@ -131,13 +132,17 @@ static void JVOTestAudioSelectionAndDisconnection(void) {
     JVO_CHECK([monitor.selectedDeviceUID isEqualToString:@"g435"]);
     JVO_CHECK(monitor.selectedDeviceConnected);
     JVO_CHECK(monitor.availableInputDevices.count == 2);
-    JVO_CHECK([[defaults stringForKey:JVOSelectedMicrophoneUIDDefaultsKey] isEqualToString:@"g435"]);
+    JVO_CHECK([defaults stringForKey:JVOSelectedMicrophoneUIDDefaultsKey] == nil);
 
     system.devices = @[builtIn];
     [system sendDeviceListChange];
     JVO_CHECK(changes == 2);
+    JVO_CHECK([monitor.selectedDeviceUID isEqualToString:@"builtin"]);
+    JVO_CHECK(monitor.selectedDeviceConnected);
+    JVO_CHECK([defaults stringForKey:JVOSelectedMicrophoneUIDDefaultsKey] == nil);
+    system.devices = @[builtIn, G435];
+    [system sendDeviceListChange];
     JVO_CHECK([monitor.selectedDeviceUID isEqualToString:@"g435"]);
-    JVO_CHECK(!monitor.selectedDeviceConnected);
     [monitor stop];
 }
 
@@ -171,8 +176,9 @@ static void JVOTestPersistedAndExplicitSelection(void) {
         [[JVOAudioDeviceMonitor alloc] initWithUserDefaults:explicitDefaults
                                                deviceSystem:explicitSystem];
     [explicitMonitor startWithChangeHandler:^{}];
-    JVO_CHECK(explicitMonitor.selectedDeviceUID == nil);
-    JVO_CHECK(!explicitMonitor.selectedDeviceConnected);
+    JVO_CHECK([explicitMonitor.selectedDeviceUID isEqualToString:@"builtin"]);
+    JVO_CHECK(explicitMonitor.selectedDeviceConnected);
+    JVO_CHECK([explicitDefaults stringForKey:JVOSelectedMicrophoneUIDDefaultsKey] == nil);
     [explicitMonitor selectDeviceUID:@"builtin"];
     JVO_CHECK(explicitMonitor.selectedDeviceConnected);
     JVO_CHECK([[explicitDefaults stringForKey:JVOSelectedMicrophoneUIDDefaultsKey]

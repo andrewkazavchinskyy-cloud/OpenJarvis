@@ -182,6 +182,8 @@ static BOOL JVOAudioDeviceTransport(AudioDeviceID deviceID, UInt32 *transportTyp
 @property(nonatomic, strong) NSUserDefaults *userDefaults;
 @property(nonatomic, strong) id<JVOAudioDeviceSystem> deviceSystem;
 @property(nonatomic, copy, readwrite, nullable) NSString *selectedDeviceUID;
+@property(nonatomic, copy, nullable) NSString *preferredDeviceUID;
+@property(nonatomic) BOOL automaticSelection;
 @property(nonatomic, copy, readwrite) NSArray<JVOAudioInputDevice *> *availableInputDevices;
 @property(nonatomic, readwrite) BOOL selectedDeviceConnected;
 @property(nonatomic, readwrite, getter=isMonitoring) BOOL monitoring;
@@ -203,7 +205,9 @@ static BOOL JVOAudioDeviceTransport(AudioDeviceID deviceID, UInt32 *transportTyp
         _deviceSystem = deviceSystem;
         _availableInputDevices = @[];
         NSString *persistedUID = [userDefaults stringForKey:JVOSelectedMicrophoneUIDDefaultsKey];
-        _selectedDeviceUID = persistedUID.length > 0 ? [persistedUID copy] : nil;
+        _preferredDeviceUID = persistedUID.length > 0 ? [persistedUID copy] : nil;
+        _selectedDeviceUID = _preferredDeviceUID;
+        _automaticSelection = _preferredDeviceUID.length == 0;
     }
     return self;
 }
@@ -267,7 +271,8 @@ static BOOL JVOAudioDeviceTransport(AudioDeviceID deviceID, UInt32 *transportTyp
 
 - (void)selectDeviceUID:(NSString *)deviceUID {
     NSString *normalizedUID = deviceUID.length > 0 ? [deviceUID copy] : nil;
-    self.selectedDeviceUID = normalizedUID;
+    self.preferredDeviceUID = normalizedUID;
+    self.automaticSelection = normalizedUID == nil;
     if (normalizedUID != nil) {
         [self.userDefaults setObject:normalizedUID forKey:JVOSelectedMicrophoneUIDDefaultsKey];
     } else {
@@ -300,28 +305,26 @@ static BOOL JVOAudioDeviceTransport(AudioDeviceID deviceID, UInt32 *transportTyp
     }];
     self.availableInputDevices = physicalDevices;
 
-    if (self.selectedDeviceUID.length == 0) {
-        JVOAudioInputDevice *preferredDevice = nil;
+    JVOAudioInputDevice *effectiveDevice = nil;
+    if (!self.automaticSelection) {
         for (JVOAudioInputDevice *device in physicalDevices) {
-            if ([device.name isEqualToString:JVOPreferredMicrophoneName]) {
-                preferredDevice = device;
+            if ([device.UID isEqualToString:self.preferredDeviceUID]) {
+                effectiveDevice = device;
                 break;
             }
         }
-        if (preferredDevice != nil) {
-            self.selectedDeviceUID = preferredDevice.UID;
-            [self.userDefaults setObject:preferredDevice.UID forKey:JVOSelectedMicrophoneUIDDefaultsKey];
+    }
+    if (effectiveDevice == nil) {
+        for (JVOAudioInputDevice *device in physicalDevices) {
+            if ([device.name isEqualToString:JVOPreferredMicrophoneName]) {
+                effectiveDevice = device;
+                break;
+            }
         }
     }
-
-    BOOL connected = NO;
-    for (JVOAudioInputDevice *device in physicalDevices) {
-        if ([device.UID isEqualToString:self.selectedDeviceUID]) {
-            connected = YES;
-            break;
-        }
-    }
-    self.selectedDeviceConnected = connected;
+    effectiveDevice = effectiveDevice ?: physicalDevices.firstObject;
+    self.selectedDeviceUID = effectiveDevice.UID;
+    self.selectedDeviceConnected = effectiveDevice != nil;
     [self notifyChange];
 }
 

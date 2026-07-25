@@ -1,5 +1,11 @@
 #import "JVOContracts.h"
 
+NSString *const JVOProviderAutomatic = @"automatic";
+NSString *const JVOProviderCodex = @"codex";
+NSString *const JVOProviderXAI = @"xai";
+NSString *const JVOProviderGemini = @"gemini";
+NSString *const JVOProviderOpenRouter = @"openrouter";
+
 @implementation JVOPresenceSnapshot
 
 - (instancetype)initWithDisplayAwake:(BOOL)displayAwake
@@ -25,12 +31,14 @@
 
 - (instancetype)initWithCommand:(NSString *)command
                workingDirectory:(NSString *)workingDirectory
+                       provider:(NSString *)provider
                           model:(NSString *)model
                 reasoningEffort:(NSString *)reasoningEffort {
     self = [super init];
     if (self) {
         _command = [command copy];
         _workingDirectory = [workingDirectory copy];
+        _provider = [provider copy];
         _model = [model copy];
         _reasoningEffort = [reasoningEffort copy];
     }
@@ -45,11 +53,23 @@
                      threadID:(NSString *)threadID
                       message:(NSString *)message
                     timestamp:(NSDate *)timestamp {
+    return [self initWithState:state threadID:threadID message:message
+                      provider:nil model:nil timestamp:timestamp];
+}
+
+- (instancetype)initWithState:(JVOJobState)state
+                     threadID:(NSString *)threadID
+                      message:(NSString *)message
+                     provider:(NSString *)provider
+                        model:(NSString *)model
+                    timestamp:(NSDate *)timestamp {
     self = [super init];
     if (self) {
         _state = state;
         _threadID = [threadID copy];
         _message = [message copy];
+        _provider = [provider copy];
+        _model = [model copy];
         _timestamp = timestamp;
     }
     return self;

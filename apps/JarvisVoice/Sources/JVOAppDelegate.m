@@ -1,15 +1,28 @@
 #import "JVOAppDelegate.h"
 
 #import "JVOLoginItem.h"
+#import "JVOConversationStore.h"
+#import "JVOModelRouter.h"
 #import "JVOPermissions.h"
+#import "JVOVoiceCoordinator.h"
 
 #import <ServiceManagement/ServiceManagement.h>
 #import <Speech/Speech.h>
 #import <UserNotifications/UserNotifications.h>
+#import <os/log.h>
 
 static NSString *const JVOProductName = @"Jarvis Voice";
 static NSString *const JVOListeningEnabledDefaultsKey = @"JVOListeningEnabled";
 static NSString *const JVOOnboardingCompletedDefaultsKey = @"JVOOnboardingCompleted";
+
+static os_log_t JVOAppLog(void) {
+    static os_log_t log;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        log = os_log_create("com.andrej.jarvisvoice", "lifecycle");
+    });
+    return log;
+}
 
 @interface JVOAppDelegate () <UNUserNotificationCenterDelegate>
 @property(nonatomic, strong) JVOPermissions *permissions;
@@ -35,6 +48,12 @@ static NSString *const JVOOnboardingCompletedDefaultsKey = @"JVOOnboardingComple
 - (instancetype)initWithPermissions:(JVOPermissions *)permissions loginItem:(JVOLoginItem *)loginItem {
     self = [super init];
     if (self) {
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{
+            JVOQuestionProviderDefaultsKey : JVOProviderCodex,
+            JVOOpenRouterModelDefaultsKey : JVOOpenRouterAutomaticModel,
+            JVOConversationHistoryEnabledDefaultsKey : @YES,
+            JVOSpeakResponseContentDefaultsKey : @YES,
+        }];
         _permissions = permissions;
         _loginItem = loginItem;
         _statusTitle = @"Paused";
@@ -53,6 +72,7 @@ static NSString *const JVOOnboardingCompletedDefaultsKey = @"JVOOnboardingComple
     if (![defaults boolForKey:JVOOnboardingCompletedDefaultsKey]) {
         self.statusTitle = @"Requesting Access";
         [self updateMenu];
+        [NSApp activateIgnoringOtherApps:YES];
         [self.permissions requestAuthorizationWithCompletion:^(BOOL granted) {
             [defaults setBool:YES forKey:JVOOnboardingCompletedDefaultsKey];
             self.listeningEnabled = granted;
@@ -63,12 +83,52 @@ static NSString *const JVOOnboardingCompletedDefaultsKey = @"JVOOnboardingComple
         }];
         return;
     }
+    BOOL savedListeningEnabled = [defaults boolForKey:JVOListeningEnabledDefaultsKey];
+    AVAuthorizationStatus microphoneStatus = self.permissions.microphoneAuthorizationStatus;
+    SFSpeechRecognizerAuthorizationStatus speechStatus =
+        self.permissions.speechAuthorizationStatus;
     BOOL shouldResumeListening =
-        [defaults boolForKey:JVOListeningEnabledDefaultsKey] && self.permissions.isFullyAuthorized;
+        savedListeningEnabled &&
+        microphoneStatus == AVAuthorizationStatusAuthorized &&
+        speechStatus == SFSpeechRecognizerAuthorizationStatusAuthorized;
+    os_log_info(JVOAppLog(),
+                "startup saved_listening=%{public}d microphone_status=%{public}ld "
+                "speech_status=%{public}ld resume=%{public}d",
+                savedListeningEnabled, (long)microphoneStatus, (long)speechStatus,
+                shouldResumeListening);
+    BOOL authorizationCanBeRequested =
+        microphoneStatus == AVAuthorizationStatusNotDetermined ||
+        speechStatus == SFSpeechRecognizerAuthorizationStatusNotDetermined;
+    if (savedListeningEnabled && authorizationCanBeRequested) {
+        self.statusTitle = @"Requesting Access";
+        [self updateMenu];
+        os_log_info(JVOAppLog(), "startup requesting_voice_authorization");
+        [NSApp activateIgnoringOtherApps:YES];
+        [self.permissions requestAuthorizationWithCompletion:^(BOOL granted) {
+            os_log_info(JVOAppLog(),
+                        "startup voice_authorization_granted=%{public}d", granted);
+            self.listeningEnabled = granted;
+            self.statusTitle = granted ? @"Starting" : @"Permissions Required";
+            if (granted) {
+                [self requestNotificationAuthorizationIfNeeded];
+            }
+        }];
+        return;
+    }
     self.listeningEnabled = shouldResumeListening;
     self.statusTitle = shouldResumeListening ? @"Starting" : @"Paused";
     [self updateMenu];
 }
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender
+                    hasVisibleWindows:(BOOL)hasVisibleWindows {
+    (void)sender;
+    (void)hasVisibleWindows;
+    if (self.openControlPanelHandler) {
+        self.openControlPanelHandler();
+    }
+    return YES;
+}
+
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
@@ -143,6 +203,7 @@ static NSString *const JVOOnboardingCompletedDefaultsKey = @"JVOOnboardingComple
     self.statusMenuItem = [[NSMenuItem alloc] initWithTitle:JVOProductName action:nil keyEquivalent:@""];
     self.statusMenuItem.enabled = NO;
     [menu addItem:self.statusMenuItem];
+    [menu addItem:[self menuItemWithTitle:@"Open Jarvis Voice…" action:@selector(openControlPanel:)]];
     [menu addItem:[NSMenuItem separatorItem]];
 
     self.listeningMenuItem = [self menuItemWithTitle:@"Listening" action:@selector(toggleListening:)];
@@ -250,6 +311,13 @@ static NSString *const JVOOnboardingCompletedDefaultsKey = @"JVOOnboardingComple
         [SMAppService openSystemSettingsLoginItems];
     }
     [self updateMenu];
+}
+
+- (void)openControlPanel:(id)sender {
+    (void)sender;
+    if (self.openControlPanelHandler) {
+        self.openControlPanelHandler();
+    }
 }
 
 - (void)stopCurrentTask:(id)sender {

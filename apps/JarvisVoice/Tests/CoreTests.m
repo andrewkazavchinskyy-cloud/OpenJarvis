@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 
 #import "JVOCommandFinalizer.h"
+#import "JVOCommandClassifier.h"
 #import "JVOModelRouter.h"
 
 static NSUInteger JVOFailureCount = 0;
@@ -102,30 +103,91 @@ static void TestSilenceAndOnceOnlyExecution(void) {
                           @"reset permits the same command as a new utterance");
 }
 
-static void JVOAssertRoute(NSString *command, NSString *model, NSString *effort, NSString *message) {
+static void JVOAssertRoute(NSString *command, NSString *provider, NSString *model,
+                           NSString *effort, NSString *message) {
     JVOModelRoute *route = [JVOModelRouter routeForCommand:command];
+    JVOAssertEqualStrings(route.provider, provider,
+                          [message stringByAppendingString:@" provider"]);
     JVOAssertEqualStrings(route.model, model, [message stringByAppendingString:@" model"]);
     JVOAssertEqualStrings(route.reasoningEffort, effort, [message stringByAppendingString:@" effort"]);
 }
 
 static void TestModelRouting(void) {
     JVOAssertRoute(@"Открой Spotify и включи новый альбом Kendrick Lamar",
-                   @"gpt-5.6-luna", @"low", @"short Russian media task");
+                   JVOProviderCodex, @"gpt-5.6-luna", @"low", @"short Russian media task");
     JVOAssertRoute(@"Launch GeForce NOW and open the latest game",
-                   @"gpt-5.6-luna", @"low", @"short English UI task");
+                   JVOProviderCodex, @"gpt-5.6-luna", @"low", @"short English UI task");
     JVOAssertRoute(@"Исправь гонку данных в очереди фоновых задач",
-                   @"gpt-5.6-sol", @"high", @"normal complex task");
+                   JVOProviderCodex, @"gpt-5.6-sol", @"high", @"normal complex task");
     JVOAssertRoute(@"Open the browser window with the saved profile and display the dashboard tab for the current account right now please",
-                   @"gpt-5.6-sol", @"high", @"long UI task exceeds low-latency boundary");
+                   JVOProviderCodex, @"gpt-5.6-sol", @"high",
+                   @"long UI task exceeds low-latency boundary");
     JVOAssertRoute(@"Исследуй варианты локального распознавания речи и приведи источники",
-                   @"gpt-5.6-sol", @"max", @"explicit research task");
+                   JVOProviderCodex, @"gpt-5.6-sol", @"max", @"explicit research task");
     JVOAssertRoute(@"Plan the migration and document the rollback strategy",
-                   @"gpt-5.6-sol", @"max", @"explicit planning task");
+                   JVOProviderCodex, @"gpt-5.6-sol", @"max", @"explicit planning task");
     JVOAssertRoute(@"Open Spotify, then play the newest album",
-                   @"gpt-5.6-sol", @"max", @"explicit multipart takes precedence over short media");
+                   JVOProviderCodex, @"gpt-5.6-sol", @"max",
+                   @"explicit multipart takes precedence over short media");
     JVOAssertRoute(@"Tasks:\n- inspect the logs\n- explain the failure",
-                   @"gpt-5.6-sol", @"max", @"structured multipart task");
-    JVOAssertRoute(@"", @"gpt-5.6-sol", @"high", @"empty command uses conservative default");
+                   JVOProviderCodex, @"gpt-5.6-sol", @"max", @"structured multipart task");
+    JVOAssertRoute(@"", JVOProviderCodex, @"gpt-5.6-sol", @"high",
+                   @"empty command uses conservative default");
+
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id previousProvider = [defaults objectForKey:JVOQuestionProviderDefaultsKey];
+    id previousModel = [defaults objectForKey:JVOOpenRouterModelDefaultsKey];
+    @try {
+        [defaults setObject:JVOProviderOpenRouter forKey:JVOQuestionProviderDefaultsKey];
+        [defaults setObject:@"anthropic/claude-opus-5-fast"
+                     forKey:JVOOpenRouterModelDefaultsKey];
+        JVOAssertRoute(@"Какой сегодня день?", JVOProviderOpenRouter,
+                       @"anthropic/claude-opus-5-fast", @"low",
+                       @"OpenRouter questions preserve the selected model");
+        [defaults setObject:JVOProviderXAI forKey:JVOQuestionProviderDefaultsKey];
+        JVOAssertRoute(@"What time is it?", JVOProviderXAI, @"grok-4.5", @"low",
+                       @"Grok can be selected explicitly");
+        [defaults setObject:JVOProviderAutomatic forKey:JVOQuestionProviderDefaultsKey];
+        JVOAssertRoute(@"What time is it?", JVOProviderAutomatic, @"grok-4.5", @"low",
+                       @"Automatic cloud fallback remains explicit");
+    } @finally {
+        if (previousProvider == nil) {
+            [defaults removeObjectForKey:JVOQuestionProviderDefaultsKey];
+        } else {
+            [defaults setObject:previousProvider forKey:JVOQuestionProviderDefaultsKey];
+        }
+        if (previousModel == nil) {
+            [defaults removeObjectForKey:JVOOpenRouterModelDefaultsKey];
+        } else {
+            [defaults setObject:previousModel forKey:JVOOpenRouterModelDefaultsKey];
+        }
+    }
+}
+
+static void TestCommandClassification(void) {
+    JVOCommandClassification *russianQuestion =
+        [JVOCommandClassifier classificationForCommand:@"Какой новый альбом выпустил Kendrick Lamar?"];
+    JVOAssert(russianQuestion.kind == JVOCommandKindQuestion,
+              @"classifies a Russian question");
+    JVOCommandClassification *englishQuestion =
+        [JVOCommandClassifier classificationForCommand:@"Tell me what is playing in Spotify"];
+    JVOAssert(englishQuestion.kind == JVOCommandKindQuestion,
+              @"classifies an English question");
+    JVOCommandClassification *routineMedia =
+        [JVOCommandClassifier classificationForCommand:@"Выключи музыку в Spotify"];
+    JVOAssert(routineMedia.kind == JVOCommandKindAction &&
+                  routineMedia.risk == JVOCommandRiskRoutine,
+              @"media playback remains a routine action");
+    NSArray<NSString *> *riskyCommands = @[
+        @"Удалить этот файл", @"Выключить Mac mini", @"Отправить письмо",
+        @"Оплатить заказ", @"Перезагрузить компьютер", @"Установить приложение"
+    ];
+    for (NSString *command in riskyCommands) {
+        JVOCommandClassification *classification =
+            [JVOCommandClassifier classificationForCommand:command];
+        JVOAssert(classification.risk == JVOCommandRiskConfirmationRequired,
+                  [NSString stringWithFormat:@"requires confirmation for %@", command]);
+    }
 }
 
 int main(void) {
@@ -135,6 +197,7 @@ int main(void) {
         TestNegatedAndEmptyMarkers();
         TestSilenceAndOnceOnlyExecution();
         TestModelRouting();
+        TestCommandClassification();
 
         if (JVOFailureCount != 0) {
             fprintf(stderr, "%lu test assertion(s) failed\n", (unsigned long)JVOFailureCount);

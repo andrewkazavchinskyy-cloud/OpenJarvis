@@ -75,6 +75,7 @@ Personal AI must be accessible from the devices people actually carry. OpenJarvi
 | Unified notification system | **Design Needed** | Push notifications when operators complete tasks or need user attention. Requires per-channel notification adapters. |
 | Signal bidirectional | **Design Needed** | Currently send-only via signal-cli REST API. Add incoming message listener with background polling. |
 | Voice interface | **Research-Stage** | Speech-to-text (Whisper) → agent → text-to-speech loop over phone channels. Existing `speech/` module provides a foundation. |
+| Native macOS voice private preview | **Research-Stage** | Harden the experimental [Jarvis Voice](../user-guide/jarvis-voice.md) menu-bar app: close route-change/sleep-wake crash gates, measure English/Russian STT, add microphone selection, and design typed confirmation-aware desktop actions. See the [accepted plan](jarvis-voice-improvement-plan.md). |
 | Auto-restore channels on restart | **Ready** | Slack daemon and SendBlue auto-restore from saved bindings on server restart. Need to make this more robust for edge cases. |
 
 ---

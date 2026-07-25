@@ -67,38 +67,48 @@ static void TestStablePartialDeduplication(void) {
     JVOWakePhraseDetector *detector = [[JVOWakePhraseDetector alloc] initWithSpeechEngine:engine];
     __block NSUInteger wakeCount = 0;
     __block NSUInteger errorCount = 0;
-    [detector startWithWakeHandler:^{
+    __block NSString *initialCommand = nil;
+    __block BOOL wakeWasFinal = NO;
+    [detector startWithWakeHandler:^(NSString *text, BOOL isFinal) {
         wakeCount += 1;
+        initialCommand = text;
+        wakeWasFinal = isFinal;
     } errorHandler:^(__unused NSError *error) {
         errorCount += 1;
     }];
 
     [engine emitTranscript:@"hi jarvis" final:NO];
     JVOAssert(wakeCount == 0, @"one unstable partial does not wake");
-    [engine emitTranscript:@"please hi jarvis" final:NO];
-    JVOAssert(wakeCount == 1, @"two consecutive wake suffix partials wake once");
-    [engine emitTranscript:@"please hi jarvis" final:NO];
-    [engine emitTranscript:@"please hi jarvis" final:YES];
+    [engine emitTranscript:@"hi jarvis открой Spotify" final:NO];
+    JVOAssert(wakeCount == 1, @"two consecutive wake partials wake once");
+    JVOAssert([initialCommand isEqualToString:@"открой Spotify"],
+              @"words after the wake phrase are preserved for command capture");
+    JVOAssert(!wakeWasFinal, @"stable partial wake preserves its non-final state");
+    [engine emitTranscript:@"hi jarvis открой Spotify конец" final:YES];
     JVOAssert(wakeCount == 1, @"later duplicate partials and final result are suppressed");
     JVOAssert(errorCount == 0, @"normal wake detection does not report an error");
 
     [detector stop];
     JVOAssert(engine.cancelCount == 1, @"stopping wake detection cancels recognition");
-    [detector startWithWakeHandler:^{
+    [detector startWithWakeHandler:^(NSString *text, BOOL isFinal) {
         wakeCount += 1;
+        initialCommand = text;
+        wakeWasFinal = isFinal;
     } errorHandler:^(__unused NSError *error) {
         errorCount += 1;
     }];
-    [engine emitTranscript:@"хай джарвис" final:NO];
-    [engine emitTranscript:@"хай джарвис" final:NO];
-    JVOAssert(wakeCount == 2, @"a new detector session can recognize the Russian phrase");
+    [engine emitTranscript:@"Хэй Джервис, проверь почту, конец" final:YES];
+    JVOAssert(wakeCount == 2, @"a final Russian recognition variant wakes immediately");
+    JVOAssert([initialCommand isEqualToString:@"проверь почту, конец"] && wakeWasFinal,
+              @"a final continuous wake command is handed off completely");
 }
 
 static void TestWakeErrorForwarding(void) {
     JVOFakeSpeechEngine *engine = [[JVOFakeSpeechEngine alloc] init];
     JVOWakePhraseDetector *detector = [[JVOWakePhraseDetector alloc] initWithSpeechEngine:engine];
     __block NSError *receivedError = nil;
-    [detector startWithWakeHandler:^{} errorHandler:^(NSError *error) {
+    [detector startWithWakeHandler:^(__unused NSString *text, __unused BOOL isFinal) {
+    } errorHandler:^(NSError *error) {
         receivedError = error;
     }];
     NSError *expected = [NSError errorWithDomain:@"test" code:42 userInfo:nil];

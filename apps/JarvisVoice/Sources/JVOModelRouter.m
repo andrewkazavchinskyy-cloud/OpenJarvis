@@ -1,14 +1,24 @@
 #import "JVOModelRouter.h"
+#import "JVOCommandClassifier.h"
+
+NSString *const JVOQuestionProviderDefaultsKey = @"JVOQuestionProvider";
+NSString *const JVOOpenRouterModelDefaultsKey = @"JVOOpenRouterModel";
+NSString *const JVOOpenRouterAutomaticModel = @"openrouter/auto";
 
 @interface JVOModelRoute ()
-- (instancetype)initWithModel:(NSString *)model reasoningEffort:(NSString *)reasoningEffort;
+- (instancetype)initWithProvider:(NSString *)provider
+                           model:(NSString *)model
+                 reasoningEffort:(NSString *)reasoningEffort;
 @end
 
 @implementation JVOModelRoute
 
-- (instancetype)initWithModel:(NSString *)model reasoningEffort:(NSString *)reasoningEffort {
+- (instancetype)initWithProvider:(NSString *)provider
+                           model:(NSString *)model
+                 reasoningEffort:(NSString *)reasoningEffort {
     self = [super init];
     if (self) {
+        _provider = [provider copy];
         _model = [model copy];
         _reasoningEffort = [reasoningEffort copy];
     }
@@ -160,8 +170,31 @@ static BOOL JVOIsShortUIOrMediaTask(NSArray<NSString *> *words) {
     return JVOContainsAnyWord(words, UIActions) && JVOContainsAnyWord(words, targets);
 }
 
-static JVOModelRoute *JVORoute(NSString *model, NSString *effort) {
-    return [[JVOModelRoute alloc] initWithModel:model reasoningEffort:effort];
+static JVOModelRoute *JVORoute(NSString *provider, NSString *model, NSString *effort) {
+    return [[JVOModelRoute alloc] initWithProvider:provider
+                                            model:model
+                                  reasoningEffort:effort];
+}
+
+static JVOModelRoute *JVOQuestionRoute(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *provider = [defaults stringForKey:JVOQuestionProviderDefaultsKey];
+    if ([provider isEqualToString:JVOProviderAutomatic]) {
+        return JVORoute(JVOProviderAutomatic, @"grok-4.5", @"low");
+    }
+    if ([provider isEqualToString:JVOProviderXAI]) {
+        return JVORoute(JVOProviderXAI, @"grok-4.5", @"low");
+    }
+    if ([provider isEqualToString:JVOProviderGemini]) {
+        return JVORoute(JVOProviderGemini, @"gemini-3.6-flash", @"low");
+    }
+    if ([provider isEqualToString:JVOProviderOpenRouter]) {
+        NSString *model = [[defaults stringForKey:JVOOpenRouterModelDefaultsKey]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        return JVORoute(JVOProviderOpenRouter,
+                        model.length > 0 ? model : JVOOpenRouterAutomaticModel, @"low");
+    }
+    return JVORoute(JVOProviderCodex, @"gpt-5.6-luna", @"low");
 }
 
 @implementation JVOModelRouter
@@ -169,12 +202,16 @@ static JVOModelRoute *JVORoute(NSString *model, NSString *effort) {
 + (JVOModelRoute *)routeForCommand:(NSString *)command {
     NSArray<NSString *> *words = JVORoutingWords(command);
     if (JVOHasExplicitPlanningOrResearch(words) || JVOHasExplicitMultipleParts(command, words)) {
-        return JVORoute(@"gpt-5.6-sol", @"max");
+        return JVORoute(JVOProviderCodex, @"gpt-5.6-sol", @"max");
+    }
+    if ([JVOCommandClassifier classificationForCommand:command].kind ==
+        JVOCommandKindQuestion) {
+        return JVOQuestionRoute();
     }
     if (JVOIsShortUIOrMediaTask(words)) {
-        return JVORoute(@"gpt-5.6-luna", @"low");
+        return JVORoute(JVOProviderCodex, @"gpt-5.6-luna", @"low");
     }
-    return JVORoute(@"gpt-5.6-sol", @"high");
+    return JVORoute(JVOProviderCodex, @"gpt-5.6-sol", @"high");
 }
 
 @end

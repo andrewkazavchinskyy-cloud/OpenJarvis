@@ -163,11 +163,19 @@ static const NSUInteger JVODefaultMaximumJobs = 100;
         return;
     }
     NSFileManager *fileManager = NSFileManager.defaultManager;
-    [fileManager createDirectoryAtURL:self.fileURL.URLByDeletingLastPathComponent
+    NSURL *directoryURL = self.fileURL.URLByDeletingLastPathComponent;
+    NSDictionary *directoryAttributes = @{NSFilePosixPermissions : @0700};
+    [fileManager createDirectoryAtURL:directoryURL
           withIntermediateDirectories:YES
-                           attributes:nil
+                           attributes:directoryAttributes
                                 error:nil];
+    [fileManager setAttributes:directoryAttributes
+                  ofItemAtPath:directoryURL.path
+                         error:nil];
     [data writeToURL:self.fileURL options:NSDataWritingAtomic error:nil];
+    [fileManager setAttributes:@{NSFilePosixPermissions : @0600}
+                  ofItemAtPath:self.fileURL.path
+                         error:nil];
 }
 
 @end

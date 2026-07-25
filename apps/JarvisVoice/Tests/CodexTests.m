@@ -150,6 +150,7 @@ static JVOCodexBroker *JVONewBroker(JVOFakeCodexProcess *process,
 static JVOCommandRequest *JVONewRequest(NSString *command) {
     return [[JVOCommandRequest alloc] initWithCommand:command
                                     workingDirectory:NSTemporaryDirectory()
+                                        provider:JVOProviderCodex
                                                model:@"gpt-test"
                                      reasoningEffort:@"high"];
 }
@@ -175,7 +176,7 @@ static void JVOTestInvocationAndPromptEnvelope(void) {
     JVOStart(broker, JVONewRequest(command), collector);
 
     NSArray<NSString *> *expectedArguments = @[
-        @"codex", @"-a", @"never", @"-s", @"danger-full-access",
+        @"codex", @"-a", @"never", @"-s", @"workspace-write",
         @"-m", @"gpt-test", @"-c", @"model_reasoning_effort=\"high\"",
         @"exec", @"--json", @"--skip-git-repo-check", @"-C",
         NSTemporaryDirectory().stringByStandardizingPath, @"-",
@@ -183,12 +184,18 @@ static void JVOTestInvocationAndPromptEnvelope(void) {
     JVOAssert(factoryCount == 1, @"The process factory must be called exactly once.");
     JVOAssert([process.executableURL.path isEqualToString:@"/usr/bin/env"], @"Broker must execute /usr/bin/env.");
     JVOAssert([process.arguments isEqualToArray:expectedArguments], @"Codex argv order or value is incorrect.");
+    JVOAssert(![process.arguments containsObject:@"danger-full-access"],
+              @"Voice jobs must never request unrestricted host access.");
     JVOAssert(process.workingDirectoryURL.path.isAbsolutePath, @"Working directory must be absolute.");
 
     NSString *prompt = [[NSString alloc] initWithData:process.standardInputData encoding:NSUTF8StringEncoding];
     JVOAssert([prompt containsString:@"Do not ask for clarification"], @"Prompt must prohibit clarification.");
-    JVOAssert([prompt containsString:@"orca computer"], @"Prompt must require orca computer for desktop UI.");
-    JVOAssert([prompt containsString:@"fresh UI state"], @"Prompt must require fresh desktop UI state.");
+    JVOAssert([prompt containsString:@"Work only inside the provided Jarvis workspace"],
+              @"Prompt must state the workspace-only execution boundary.");
+    JVOAssert([prompt containsString:@"Refuse desktop UI"],
+              @"Prompt must refuse effects that exceed the workspace boundary.");
+    JVOAssert(![prompt containsString:@"orca computer"],
+              @"Prompt must not instruct Codex to perform unrestricted desktop actions.");
     JVOAssert([prompt hasSuffix:command], @"Prompt must preserve the exact user command at the end.");
 }
 
@@ -296,6 +303,15 @@ static void JVOTestBoundedStderrAndMetadataPersistence(void) {
     NSString *persisted = [[NSString alloc] initWithData:persistedData encoding:NSUTF8StringEncoding];
     JVOAssert(![persisted containsString:@"SUPERSECRET"], @"Persisted metadata must exclude command credentials.");
     JVOAssert(![persisted containsString:@"password"], @"Persisted metadata must exclude prompt text.");
+    NSDictionary<NSFileAttributeKey, id> *fileAttributes =
+        [NSFileManager.defaultManager attributesOfItemAtPath:fileURL.path error:nil];
+    NSDictionary<NSFileAttributeKey, id> *directoryAttributes =
+        [NSFileManager.defaultManager attributesOfItemAtPath:fileURL.URLByDeletingLastPathComponent.path
+                                                       error:nil];
+    JVOAssert([fileAttributes[NSFilePosixPermissions] unsignedShortValue] == 0600,
+              @"Persisted job metadata must be mode 0600.");
+    JVOAssert([directoryAttributes[NSFilePosixPermissions] unsignedShortValue] == 0700,
+              @"The job metadata directory must be mode 0700.");
 
     NSDate *now = [NSDate date];
     [store recordJobID:NSUUID.UUID state:JVOJobStateCompleted threadID:@"two" timestamp:now];

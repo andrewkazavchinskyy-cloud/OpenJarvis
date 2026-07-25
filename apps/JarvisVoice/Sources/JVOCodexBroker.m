@@ -61,6 +61,7 @@ static NSURL *JVOResolveCodexExecutableURL(void) {
     return nil;
 }
 
+
 @interface JVOSpawnedCodexProcess : NSObject <JVOCodexProcess>
 @property(nonatomic, copy, nullable) JVOCodexProcessDataHandler standardOutputHandler;
 @property(nonatomic, copy, nullable) JVOCodexProcessDataHandler standardErrorHandler;
@@ -457,7 +458,7 @@ static NSURL *JVOResolveCodexExecutableURL(void) {
     NSMutableArray<NSString *> *arguments = [self.codexArgumentPrefix mutableCopy];
     [arguments addObjectsFromArray:@[
         @"-a", @"never",
-        @"-s", @"danger-full-access",
+        @"-s", @"workspace-write",
         @"-m", request.model,
         @"-c", [NSString stringWithFormat:@"model_reasoning_effort=%@",
                   [self TOMLQuotedString:request.reasoningEffort]],
@@ -559,7 +560,9 @@ static NSURL *JVOResolveCodexExecutableURL(void) {
         @"Execute the exact user command below autonomously.\n"
          "Do not ask for clarification; make the safest reasonable choice and finish the task.\n"
          "Do not paraphrase, expand, or replace the user's command.\n"
-         "For desktop UI work, use `orca computer` and inspect fresh UI state before every action; never reuse stale UI state.\n"
+         "Work only inside the provided Jarvis workspace.\n"
+         "Refuse desktop UI, application, account, credential, system-setting, installation, "
+         "or out-of-workspace filesystem actions.\n"
          "\nExact user command:\n%@", command];
 }
 

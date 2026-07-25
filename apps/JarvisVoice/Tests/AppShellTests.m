@@ -3,6 +3,9 @@
 #import "JVOAppDelegate.h"
 #import "JVOLoginItem.h"
 #import "JVOPermissions.h"
+#import "JVOControlPanelController.h"
+#import "JVOConversationStore.h"
+#import "JVOVoiceCoordinator.h"
 
 static NSInteger JVOFailureCount = 0;
 
@@ -150,12 +153,78 @@ static void JVOTestAppShellPlaceholderAPI(void) {
     JVOAssert(stopCount == 1, "enabled stop action invokes callback");
 }
 
+static void JVOTestControlPanelConstruction(void) {
+    NSApplication *application = NSApplication.sharedApplication;
+    [application setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    JVOAppDelegate *delegate = [[JVOAppDelegate alloc] init];
+    JVOVoiceCoordinator *coordinator = [[JVOVoiceCoordinator alloc]
+        initWithAppDelegate:delegate];
+    NSString *suiteName = [@"com.andrej.jarvisvoice.ui-tests."
+        stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suiteName];
+    NSURL *historyURL = [NSURL fileURLWithPath:[NSTemporaryDirectory()
+        stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+    JVOConversationStore *conversationStore = [[JVOConversationStore alloc]
+        initWithFileURL:historyURL maximumRecords:2 userDefaults:defaults];
+    JVOControlPanelController *controller = [[JVOControlPanelController alloc]
+        initWithAppDelegate:delegate
+                 coordinator:coordinator
+           conversationStore:conversationStore];
+    @try {
+        [controller showPanel];
+        JVOAssert(controller.window != nil && controller.window.visible,
+                  "control panel constructs and becomes visible");
+        NSTabView *tabs = (NSTabView *)controller.window.contentView.subviews.firstObject;
+        JVOAssert([tabs isKindOfClass:NSTabView.class] && tabs.numberOfTabViewItems == 5,
+                  "control panel exposes all five tabs");
+        NSView *modelsView = tabs.tabViewItems[2].view;
+        NSUInteger providerPopupCount = 0;
+        NSUInteger modelComboCount = 0;
+        NSUInteger saveButtonCount = 0;
+        NSUInteger removeButtonCount = 0;
+        for (NSView *subview in modelsView.subviews) {
+            JVOAssert(NSContainsRect(modelsView.bounds, subview.frame),
+                      "Models controls remain inside the tab bounds");
+            if ([subview isKindOfClass:NSPopUpButton.class]) {
+                NSPopUpButton *popup = (NSPopUpButton *)subview;
+                providerPopupCount += 1;
+                JVOAssert(popup.numberOfItems == 5,
+                          "question provider popup exposes all supported routes");
+            } else if ([subview isKindOfClass:NSComboBox.class]) {
+                NSComboBox *combo = (NSComboBox *)subview;
+                modelComboCount += 1;
+                JVOAssert(combo.stringValue.length > 0,
+                          "OpenRouter model chooser always has a usable selection");
+            } else if ([subview isKindOfClass:NSButton.class]) {
+                NSButton *button = (NSButton *)subview;
+                if ([button.title isEqualToString:@"Save"]) {
+                    saveButtonCount += 1;
+                } else if ([button.title isEqualToString:@"Remove"]) {
+                    removeButtonCount += 1;
+                }
+            }
+        }
+        JVOAssert(providerPopupCount == 1 && modelComboCount == 1,
+                  "Models tab contains one provider and one model selector");
+        JVOAssert(saveButtonCount == 3 && removeButtonCount == 3,
+                  "Models tab exposes save and remove controls for every cloud key");
+        [controller close];
+    } @catch (NSException *exception) {
+        fprintf(stderr, "FAIL: control panel exception: %s\n", exception.reason.UTF8String);
+        JVOFailureCount += 1;
+    }
+    [coordinator stop];
+    [defaults removePersistentDomainForName:suiteName];
+    [NSFileManager.defaultManager removeItemAtURL:historyURL error:nil];
+}
+
 int main(void) {
     @autoreleasepool {
         JVOTestPermissionOnboarding();
         JVOTestDeniedPermissionDoesNotPromptAgain();
         JVOTestLoginItemToggle();
         JVOTestAppShellPlaceholderAPI();
+        JVOTestControlPanelConstruction();
     }
 
     if (JVOFailureCount != 0) {

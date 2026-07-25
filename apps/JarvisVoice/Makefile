@@ -16,6 +16,7 @@ TEST_SOURCES := $(wildcard Tests/*.m)
 TEST_SUPPORT_OBJECTS := $(patsubst Sources/%.m,$(TEST_OBJECT_DIR)/Sources/%.o,$(TEST_SUPPORT_SOURCES))
 TEST_OBJECTS := $(patsubst Tests/%.m,$(TEST_OBJECT_DIR)/Tests/%.o,$(TEST_SOURCES))
 TEST_BINARIES := $(patsubst Tests/%.m,$(TEST_BIN_DIR)/%,$(TEST_SOURCES))
+SCRIPT_TESTS := $(wildcard Tests/*Tests.py)
 DEPENDENCY_FILES := $(APP_OBJECTS:.o=.d) $(TEST_SUPPORT_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d)
 
 SDKROOT := $(shell xcrun --sdk macosx --show-sdk-path)
@@ -25,11 +26,11 @@ CFLAGS := -fobjc-arc -fblocks -fmodules -Wall -Wextra -Werror -MMD -MP \
 	-mmacosx-version-min=13.0 -isysroot $(SDKROOT)
 FRAMEWORKS := -framework AppKit -framework AVFoundation -framework AudioToolbox \
 	-framework CoreAudio -framework CoreGraphics -framework Foundation \
-	-framework ServiceManagement -framework Speech -framework UserNotifications
+	-framework Security -framework ServiceManagement -framework Speech -framework UserNotifications
 SIGN_IDENTITY ?=
 SIGNING_IDENTITY := $(if $(strip $(SIGN_IDENTITY)),$(SIGN_IDENTITY),-)
 
-.PHONY: all app test verify install clean
+.PHONY: all app test script-test verify install clean
 
 all: verify
 
@@ -76,8 +77,11 @@ install: verify
 	@ditto "$(APP_DIR)" "$(INSTALL_DIR)/$(BUNDLE_NAME)"
 
 # Every Tests/*.m file is an independent focused test executable with its own main.
-test: $(TEST_BINARIES)
+test: $(TEST_BINARIES) script-test
 	@set -e; for test_binary in $(TEST_BINARIES); do "$$test_binary"; done
+
+script-test:
+	@set -e; for script_test in $(SCRIPT_TESTS); do python3 "$$script_test"; done
 
 clean:
 	@rm -rf "$(BUILD_DIR)"

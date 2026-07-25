@@ -10,6 +10,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Experimental Jarvis Voice hardening package** — documents and gates the
+source-built macOS menu-bar preview; contains native Codex execution to
+`workspace-write`; finishes the bounded local-Whisper lifecycle; adds
+command-risk classification; explicit Codex, Grok 4.5, Gemini, OpenRouter, and
+automatic question routing; write-only Keychain credential controls; a live
+OpenRouter model selector; complete spoken question answers; a native
+Requests/Chats/Models/Settings/Diagnostics control panel; bounded private
+conversation history; a privacy-safe diagnostics archive; direct
+native/privacy tests; and a path-filtered macOS CI workflow.
+Jarvis Voice remains experimental pending its crash, route-change,
+distribution, and rollback gates.
+
 **Vision input for `jarvis ask`** — attach images to a query with
 `-i`/`--image` (repeatable) or capture the current screen with
 `-S`/`--screen`, for vision-capable models such as `gemma3:4b`. Images flow

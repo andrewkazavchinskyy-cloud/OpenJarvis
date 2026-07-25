@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (NSString *)normalizedTranscript:(NSString *)transcript;
 + (BOOL)transcriptHasWakePhraseSuffix:(NSString *)transcript;
++ (nullable NSString *)commandTextAfterWakePhraseInTranscript:(NSString *)transcript;
 
 @end
 

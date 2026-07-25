@@ -28,6 +28,7 @@ typedef void (^JVOAudioDeviceChangeHandler)(void);
 
 @protocol JVOAudioDeviceMonitoring <NSObject>
 @property(nonatomic, copy, readonly, nullable) NSString *selectedDeviceUID;
+@property(nonatomic, copy, readonly) NSArray<JVOAudioInputDevice *> *availableInputDevices;
 @property(nonatomic, readonly) BOOL selectedDeviceConnected;
 - (void)startWithChangeHandler:(JVOAudioDeviceChangeHandler)handler;
 - (void)stop;

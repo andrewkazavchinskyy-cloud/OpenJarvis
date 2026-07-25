@@ -21,6 +21,12 @@ typedef NS_ENUM(NSInteger, JVOJobState) {
     JVOJobStateCancelled,
 };
 
+FOUNDATION_EXPORT NSString *const JVOProviderAutomatic;
+FOUNDATION_EXPORT NSString *const JVOProviderCodex;
+FOUNDATION_EXPORT NSString *const JVOProviderXAI;
+FOUNDATION_EXPORT NSString *const JVOProviderGemini;
+FOUNDATION_EXPORT NSString *const JVOProviderOpenRouter;
+
 @interface JVOPresenceSnapshot : NSObject
 @property(nonatomic, readonly) BOOL displayAwake;
 @property(nonatomic, readonly) BOOL sessionActive;
@@ -39,10 +45,12 @@ typedef NS_ENUM(NSInteger, JVOJobState) {
 @interface JVOCommandRequest : NSObject
 @property(nonatomic, copy, readonly) NSString *command;
 @property(nonatomic, copy, readonly) NSString *workingDirectory;
+@property(nonatomic, copy, readonly) NSString *provider;
 @property(nonatomic, copy, readonly) NSString *model;
 @property(nonatomic, copy, readonly) NSString *reasoningEffort;
 - (instancetype)initWithCommand:(NSString *)command
                workingDirectory:(NSString *)workingDirectory
+                       provider:(NSString *)provider
                           model:(NSString *)model
                 reasoningEffort:(NSString *)reasoningEffort NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
@@ -52,19 +60,29 @@ typedef NS_ENUM(NSInteger, JVOJobState) {
 @property(nonatomic, readonly) JVOJobState state;
 @property(nonatomic, copy, readonly, nullable) NSString *threadID;
 @property(nonatomic, copy, readonly, nullable) NSString *message;
+@property(nonatomic, copy, readonly, nullable) NSString *provider;
+@property(nonatomic, copy, readonly, nullable) NSString *model;
 @property(nonatomic, strong, readonly) NSDate *timestamp;
 - (instancetype)initWithState:(JVOJobState)state
                      threadID:(nullable NSString *)threadID
                       message:(nullable NSString *)message
+                    timestamp:(NSDate *)timestamp;
+- (instancetype)initWithState:(JVOJobState)state
+                     threadID:(nullable NSString *)threadID
+                      message:(nullable NSString *)message
+                     provider:(nullable NSString *)provider
+                        model:(nullable NSString *)model
                     timestamp:(NSDate *)timestamp NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
 typedef void (^JVOPresenceHandler)(JVOPresenceSnapshot *snapshot);
 typedef void (^JVOAudioBufferHandler)(AVAudioPCMBuffer *buffer, AVAudioTime * _Nullable time);
-typedef void (^JVOWakeHandler)(void);
+typedef void (^JVOWakeHandler)(NSString *initialCommandText, BOOL transcriptIsFinal);
 typedef void (^JVOTranscriptHandler)(NSString *text, BOOL isFinal);
 typedef void (^JVOErrorHandler)(NSError *error);
+typedef void (^JVOCommandAudioTranscriptionHandler)(NSString * _Nullable transcript,
+                                                     NSError * _Nullable error);
 typedef void (^JVOJobEventHandler)(NSUUID *jobID, JVOJobEvent *event);
 
 @protocol JVOPresenceMonitoring <NSObject>
@@ -90,6 +108,15 @@ typedef void (^JVOJobEventHandler)(NSUUID *jobID, JVOJobEvent *event);
 - (void)appendAudioBuffer:(AVAudioPCMBuffer *)buffer;
 - (void)finish;
 - (void)cancel;
+@end
+
+@protocol JVOCommandAudioTranscribing <NSObject>
+@property(nonatomic, readonly, getter=isAvailable) BOOL available;
+- (void)appendAudioBuffer:(AVAudioPCMBuffer *)buffer;
+- (void)beginCommand;
+- (void)finishCommandWithCompletion:(JVOCommandAudioTranscriptionHandler)completion;
+- (void)cancelCommand;
+- (void)stop;
 @end
 
 @protocol JVOCodexRunning <NSObject>

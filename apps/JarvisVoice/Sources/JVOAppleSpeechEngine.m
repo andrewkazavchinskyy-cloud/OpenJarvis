@@ -388,7 +388,7 @@ static NSString *JVOTranscriptTail(NSString *text) {
             [self completeFinishLocked];
             return;
         }
-        [self deliverTranscript:combined final:NO];
+        [self deliverTranscript:combined final:result.final];
         if (self.running && result.final) {
             if (self.secondarySession != nil) {
                 [self promoteSecondaryLocked];

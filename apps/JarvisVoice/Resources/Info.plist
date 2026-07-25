@@ -27,7 +27,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Jarvis Voice listens locally for “Hi Jarvis” and records commands only after activation.</string>
+    <string>Jarvis Voice processes microphone audio locally for “Hi Jarvis” and keeps a short in-memory pre-roll so the start of a command is not lost.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Jarvis Voice transcribes spoken commands on this Mac.</string>
     <key>NSUserNotificationAlertStyle</key>

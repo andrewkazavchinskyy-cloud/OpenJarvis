@@ -69,39 +69,6 @@ static BOOL JVOResolveDeviceUID(NSString *wantedUID, AudioDeviceID *deviceID, NS
     return NO;
 }
 
-static BOOL JVORequireDefaultInputDevice(AudioDeviceID selectedDeviceID,
-                                         NSString *selectedDeviceUID,
-                                         NSError **error) {
-    AudioObjectPropertyAddress address = {
-        .mSelector = kAudioHardwarePropertyDefaultInputDevice,
-        .mScope = kAudioObjectPropertyScopeGlobal,
-        .mElement = kAudioObjectPropertyElementMain,
-    };
-    AudioDeviceID defaultDeviceID = kAudioObjectUnknown;
-    UInt32 size = sizeof(defaultDeviceID);
-    OSStatus status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, NULL,
-                                                 &size, &defaultDeviceID);
-    if (status != noErr || defaultDeviceID == kAudioObjectUnknown) {
-        if (error != NULL) {
-            *error = JVOAudioError(JVOAudioCaptureErrorDeviceUnavailable,
-                                   @"Unable to read the system default microphone.", status);
-        }
-        return NO;
-    }
-    if (defaultDeviceID != selectedDeviceID) {
-        if (error != NULL) {
-            *error = JVOAudioError(
-                JVOAudioCaptureErrorDefaultDeviceRequired,
-                [NSString stringWithFormat:
-                    @"The selected microphone (%@) must be the macOS default input device. "
-                     "Choose it in Sound settings, then toggle Listening.",
-                    selectedDeviceUID],
-                noErr);
-        }
-        return NO;
-    }
-    return YES;
-}
 
 @interface JVOAudioCapture ()
 @property(nonatomic, copy, readwrite) NSString *selectedDeviceUID;
@@ -111,7 +78,6 @@ static BOOL JVORequireDefaultInputDevice(AudioDeviceID selectedDeviceID,
 @property(nonatomic, strong) dispatch_queue_t stateQueue;
 @property(nonatomic, strong, nullable) id configurationObserver;
 @property(nonatomic, copy, nullable) AudioObjectPropertyListenerBlock hardwareListener;
-@property(nonatomic, copy, nullable) AudioObjectPropertyListenerBlock defaultInputListener;
 @property(nonatomic, copy, nullable) AudioObjectPropertyListenerBlock deviceListener;
 @property(nonatomic) BOOL running;
 @property(nonatomic) BOOL tapInstalled;
@@ -171,13 +137,25 @@ static BOOL JVORequireDefaultInputDevice(AudioDeviceID selectedDeviceID,
         return NO;
     }
 
-    if (!JVORequireDefaultInputDevice(deviceID, self.selectedDeviceUID, error)) {
-        return NO;
-    }
-
     AVAudioEngine *engine = self.engine ?: [[AVAudioEngine alloc] init];
     self.engine = engine;
     AVAudioInputNode *input = engine.inputNode;
+    AudioUnit audioUnit = input.audioUnit;
+    if (audioUnit != NULL) {
+        AudioUnitUninitialize(audioUnit);
+    }
+    OSStatus selectionStatus = audioUnit == NULL
+        ? kAudio_ParamError
+        : AudioUnitSetProperty(audioUnit, kAudioOutputUnitProperty_CurrentDevice,
+                               kAudioUnitScope_Global, 0, &deviceID, sizeof(deviceID));
+    if (selectionStatus != noErr) {
+        if (error != NULL) {
+            *error = JVOAudioError(JVOAudioCaptureErrorDeviceUnavailable,
+                                   @"The selected microphone could not be activated.",
+                                   selectionStatus);
+        }
+        return NO;
+    }
     AVAudioFormat *format = [input outputFormatForBus:0];
     if (format.channelCount == 0 || format.sampleRate <= 0.0) {
         if (error != NULL) {
@@ -249,20 +227,6 @@ static BOOL JVORequireDefaultInputDevice(AudioDeviceID selectedDeviceID,
     AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &hardwareAddress,
                                         self.stateQueue, self.hardwareListener);
 
-    AudioObjectPropertyAddress defaultInputAddress = {
-        .mSelector = kAudioHardwarePropertyDefaultInputDevice,
-        .mScope = kAudioObjectPropertyScopeGlobal,
-        .mElement = kAudioObjectPropertyElementMain,
-    };
-    self.defaultInputListener = ^(__unused UInt32 count,
-                                  __unused const AudioObjectPropertyAddress *addresses) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (self.running) {
-            [self scheduleRestartLocked];
-        }
-    };
-    AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &defaultInputAddress,
-                                        self.stateQueue, self.defaultInputListener);
 
     AudioObjectPropertyAddress sampleRateAddress = {
         .mSelector = kAudioDevicePropertyNominalSampleRate,
@@ -327,16 +291,6 @@ static BOOL JVORequireDefaultInputDevice(AudioDeviceID selectedDeviceID,
                                                self.stateQueue, self.hardwareListener);
         self.hardwareListener = nil;
     }
-    if (self.defaultInputListener != nil) {
-        AudioObjectPropertyAddress defaultInputAddress = {
-            .mSelector = kAudioHardwarePropertyDefaultInputDevice,
-            .mScope = kAudioObjectPropertyScopeGlobal,
-            .mElement = kAudioObjectPropertyElementMain,
-        };
-        AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &defaultInputAddress,
-                                               self.stateQueue, self.defaultInputListener);
-        self.defaultInputListener = nil;
-    }
     if (self.deviceListener != nil && deviceID != kAudioObjectUnknown) {
         AudioObjectPropertyAddress sampleRateAddress = {
             .mSelector = kAudioDevicePropertyNominalSampleRate,
@@ -354,8 +308,8 @@ static BOOL JVORequireDefaultInputDevice(AudioDeviceID selectedDeviceID,
             self.tapInstalled = NO;
         }
         [engine reset];
-        // Keep one engine for the capture object's lifetime. Reusing the same AUHAL avoids
-        // racing AVAudioIOUnit's private property-listener queue during route recovery.
+        // Keep one engine for this physical device; uninitialize its AUHAL before
+        // every restart so CurrentDevice can be selected again safely.
     }
 }
 

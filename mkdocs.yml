@@ -198,8 +198,16 @@ nav:
       - Benchmarks: user-guide/benchmarks.md
       - Security: user-guide/security.md
       - LLM-guided spec search: user-guide/llm-guided-spec-search.md
+      - Jarvis Voice (experimental): user-guide/jarvis-voice.md
   - Leaderboard: leaderboard.md
+  - Operations:
+      - Jarvis Voice Logging & Diagnostics: operations/jarvis-voice-logging-and-diagnostics.md
+  - Decisions:
+      - Jarvis Voice Safety Boundary: decisions/0001-jarvis-voice-experimental-safety-boundary.md
   - Roadmap: development/roadmap.md
   - Development:
       - Mining: development/mining.md
       - Pearl Model Enablement: development/pearl-model-enablement.md
+      - Jarvis Voice Review: development/jarvis-voice-agent-review.md
+      - Jarvis Voice Improvement Plan: development/jarvis-voice-improvement-plan.md
+      - Jarvis Voice Project Memory: development/jarvis-voice-project-memory.md

@@ -79,6 +79,14 @@ jarvis digest --fresh          # generate and play your first briefing
 
 Per-preset deep dives: [morning digest](https://open-jarvis.github.io/OpenJarvis/user-guide/morning-digest/) · [deep research](https://open-jarvis.github.io/OpenJarvis/user-guide/deep-research/) · [code assistant](https://open-jarvis.github.io/OpenJarvis/user-guide/code-assistant/) · [scheduled monitor](https://open-jarvis.github.io/OpenJarvis/user-guide/scheduled-monitor/) · [chat simple](https://open-jarvis.github.io/OpenJarvis/user-guide/chat-simple/) · or the full [quickstart guide](https://open-jarvis.github.io/OpenJarvis/getting-started/quickstart/).
 
+### Experimental macOS voice preview
+
+`apps/JarvisVoice` is a source-built, experimental menu-bar voice surface with
+on-device wake recognition, optional local Whisper, a contained Codex launcher,
+and privacy-safe local diagnostics. It is not included in supported installers
+or releases. Read its [user guide](docs/user-guide/jarvis-voice.md) and
+[safety plan](docs/development/jarvis-voice-improvement-plan.md) before use.
+
 ### Skills
 
 Skills teach agents how to better use tools and improve their reasoning. Every skill is a tool — agents discover them from a catalog and invoke them on demand.
