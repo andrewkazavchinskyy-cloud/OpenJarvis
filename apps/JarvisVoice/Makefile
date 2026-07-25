@@ -51,18 +51,23 @@ $(TEST_BINARY): $(TEST_SUPPORT_OBJECTS) $(TEST_OBJECTS)
 	@mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CFLAGS) $(TEST_SUPPORT_OBJECTS) $(TEST_OBJECTS) $(FRAMEWORKS) -o "$@"
 
-app: $(APP_BINARY) Resources/Info.plist
+app: $(APP_BINARY) Resources/Info.plist Resources/JarvisVoice.entitlements
 	@rm -rf "$(APP_DIR)"
 	@mkdir -p "$(APP_DIR)/Contents/MacOS" "$(APP_DIR)/Contents/Resources"
 	@cp "$(APP_BINARY)" "$(APP_DIR)/Contents/MacOS/$(APP_NAME)"
 	@cp Resources/Info.plist "$(APP_DIR)/Contents/Info.plist"
 	@codesign --force --options runtime --timestamp=none --identifier "$(BUNDLE_ID)" \
+		--entitlements Resources/JarvisVoice.entitlements \
 		--sign "$(SIGNING_IDENTITY)" "$(APP_DIR)"
 
 verify: app
 	@plutil -lint "$(APP_DIR)/Contents/Info.plist"
 	@test -x "$(APP_DIR)/Contents/MacOS/$(APP_NAME)"
 	@codesign --verify --deep --strict --verbose=2 "$(APP_DIR)"
+	@rm -f "$(BUILD_DIR)/verified-entitlements.plist"
+	@codesign -d --entitlements "$(BUILD_DIR)/verified-entitlements.plist" --xml "$(APP_DIR)" 2>/dev/null
+	@/usr/libexec/PlistBuddy -c "Print :com.apple.security.device.audio-input" \
+		"$(BUILD_DIR)/verified-entitlements.plist" | grep -qx true
 
 # Tests link every production source except Sources/main.m, so the test runner is
 # the only entry point and adding more Tests/*.m cannot duplicate the app main.
